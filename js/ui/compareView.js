@@ -864,6 +864,14 @@ export function mountCompareView(container, callbacks) {
   scrubber.addEventListener('pointercancel', endMainScrub);
   scrubber.addEventListener('touchend', endMainScrub);
   scrubber.addEventListener('change', endMainScrub);
+  const endAllScrubs = () => {
+    endMainScrub();
+    endUserScrub();
+    endProScrub();
+  };
+  window.addEventListener('pointerup', endAllScrubs);
+  window.addEventListener('touchend', endAllScrubs);
+  window.addEventListener('pointercancel', endAllScrubs);
   scrubber.addEventListener('input', () => {
     if (!mainScrubbing) beginMainScrub();
     const val = Number(scrubber.value);

@@ -128,6 +128,9 @@ function startScrubFrameCacheBuild(blob) {
     v.muted = true;
     v.playsInline = true;
     v.preload = 'auto';
+    v.style.cssText =
+      'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0;pointer-events:none;';
+    document.body?.appendChild(v);
     const tempUrl = URL.createObjectURL(blob);
     v.src = tempUrl;
 
@@ -158,7 +161,7 @@ function startScrubFrameCacheBuild(blob) {
         await waitWhileUserBusy(() => entry.cancelled);
         if (entry.cancelled) return;
         v.currentTime = 0;
-        v.playbackRate = clamp(dur / 1.4, 1.5, 4.0);
+        v.playbackRate = clamp(dur / 1.6, 1.5, 3.5);
         await v.play();
         fastPassWorked = true;
 
@@ -170,7 +173,7 @@ function startScrubFrameCacheBuild(blob) {
             finished = true;
             resolve();
           };
-          const maxWallMs = Math.max(4500, dur * 1600);
+          const maxWallMs = Math.max(5500, dur * 1800);
           const safetyTimer = setTimeout(finish, maxWallMs);
           v.addEventListener('ended', finish, { once: true });
 
@@ -198,14 +201,14 @@ function startScrubFrameCacheBuild(blob) {
             }
 
             const t = v.currentTime || 0;
-            if (t >= lastSampleT + minStep * 0.85 || entry.frames.length === 0) {
+            if (t >= lastSampleT + minStep * 0.9 || entry.frames.length === 0) {
               const bmp = await captureScaledBitmap(v, 540);
               if (bmp && !entry.cancelled) {
                 entry.frames.push({ t, bitmap: bmp });
                 lastSampleT = t;
               }
             }
-            if (v.ended || t >= dur - 0.02 || entry.frames.length >= maxFrames + 4) {
+            if (v.ended || t >= dur - 0.025) {
               clearTimeout(safetyTimer);
               finish();
               return;
@@ -228,15 +231,21 @@ function startScrubFrameCacheBuild(blob) {
         fastPassWorked = false;
       }
 
-      // Fallback: sequential seek if autoplay was blocked or yielded too few frames
-      if ((!fastPassWorked || entry.frames.length < 8) && !entry.cancelled) {
-        const count = Math.min(48, maxFrames);
+      // Fallback / tail fill: if fast pass didn't reach near the end or yielded too few frames,
+      // fill the uncovered tail (or full duration) with sequential seeks so scrubbing never stalls.
+      const lastCachedT = entry.frames.length > 0 ? entry.frames[entry.frames.length - 1].t : -1;
+      const needsFullFallback = !fastPassWorked || entry.frames.length < 8;
+      const needsTailFill = !needsFullFallback && lastCachedT < dur - Math.max(0.3, minStep * 2.5);
+      if ((needsFullFallback || needsTailFill) && !entry.cancelled) {
+        const startT = needsFullFallback ? 0 : Math.min(dur, lastCachedT + minStep);
+        const span = Math.max(0, dur - startT);
+        const count = Math.max(2, Math.min(48, Math.round(span / Math.max(0.04, minStep)) + 1));
         for (let i = 0; i < count; i += 1) {
           if (entry.cancelled) break;
           const ok = await waitWhileUserBusy(() => entry.cancelled);
           if (!ok || entry.cancelled) break;
-          const t = count === 1 ? 0 : (dur * i) / (count - 1);
-          await seekTempVideo(v, Math.min(dur - 0.005, t), 450);
+          const t = count === 1 ? startT : startT + (span * i) / (count - 1);
+          await seekTempVideo(v, Math.min(dur - 0.005, t), 550);
           if (entry.cancelled) break;
           const bmp = await captureScaledBitmap(v, 540);
           if (bmp && !entry.cancelled) {
@@ -255,6 +264,7 @@ function startScrubFrameCacheBuild(blob) {
       v.pause();
       v.removeAttribute('src');
       v.load();
+      v.remove();
       URL.revokeObjectURL(tempUrl);
     }
   })();
@@ -262,7 +272,7 @@ function startScrubFrameCacheBuild(blob) {
   return entry;
 }
 
-function findNearestCachedFrame(entry, targetT) {
+function findNearestCachedFrame(entry, targetT, maxGap = 0.18) {
   const frames = entry?.frames;
   if (!frames || frames.length < 4) return null;
   let lo = 0;
@@ -276,8 +286,8 @@ function findNearestCachedFrame(entry, targetT) {
     lo > 0 && Math.abs(frames[lo - 1].t - targetT) < Math.abs(frames[lo].t - targetT)
       ? frames[lo - 1]
       : frames[lo];
-  // Never snap to a far-away frame while cache is still being built
-  if (!entry.done && Math.abs(best.t - targetT) > 0.22) return null;
+  // Never freeze on a stale cached frame when targetT is outside cached coverage
+  if (Math.abs(best.t - targetT) > maxGap) return null;
   return best;
 }
 
@@ -362,9 +372,17 @@ export function createMediaAdapter(options) {
   };
 
   const renderScrubPreview = (targetT) => {
-    if (type !== 'video' || !scrubCanvasEl || !scrubCacheEntry) return false;
-    const hit = findNearestCachedFrame(scrubCacheEntry, targetT);
-    if (!hit || !hit.bitmap) return false;
+    if (type !== 'video' || !scrubCanvasEl || !scrubCacheEntry) {
+      hideScrubPreview();
+      return false;
+    }
+    const maxGap = Math.max(0.18, (duration / 45) * 1.8);
+    const hit = findNearestCachedFrame(scrubCacheEntry, targetT, maxGap);
+    if (!hit || !hit.bitmap) {
+      // Crucial: hide stale preview canvas so native <video> updates remain visible!
+      hideScrubPreview();
+      return false;
+    }
     const bmp = hit.bitmap;
     const w = bmp.width || 360;
     const h = bmp.height || 450;
@@ -373,7 +391,10 @@ export function createMediaAdapter(options) {
       scrubCanvasEl.height = h;
     }
     const ctx = scrubCanvasEl.getContext('2d');
-    if (!ctx) return false;
+    if (!ctx) {
+      hideScrubPreview();
+      return false;
+    }
     ctx.drawImage(bmp, 0, 0, w, h);
     if (!previewVisible) {
       previewVisible = true;
@@ -419,7 +440,7 @@ export function createMediaAdapter(options) {
       } else if (!scrubbing) {
         hideScrubPreview();
       }
-    }, 240);
+    }, 550);
     try {
       videoEl.currentTime = next;
     } catch {

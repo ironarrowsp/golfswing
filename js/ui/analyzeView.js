@@ -432,6 +432,9 @@ export function mountAnalyzeView(container, callbacks) {
   scrubber.addEventListener('pointercancel', endScrub);
   scrubber.addEventListener('touchend', endScrub);
   scrubber.addEventListener('change', endScrub);
+  window.addEventListener('pointerup', endScrub);
+  window.addEventListener('touchend', endScrub);
+  window.addEventListener('pointercancel', endScrub);
   scrubber.addEventListener('input', () => {
     if (!scrubberDragging) beginScrub();
     adapter?.seek(Number(scrubber.value));
