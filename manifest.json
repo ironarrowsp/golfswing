@@ -1,0 +1,20 @@
+{
+  "name": "SwingLab Pro — ゴルフスイング解析",
+  "short_name": "SwingLab Pro",
+  "description": "Galaxy S23 Ultra最適化 ゴルフスイング解析・プロ比較・AIコーチングアプリ",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#090e13",
+  "background_color": "#090e13",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090e13">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>SwingLab Pro — ゴルフスイング解析</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/layout.css">
+  <link rel="stylesheet" href="./css/components.css">
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <header class="app-header">
+      <div class="header-brand">
+        <img src="./assets/icon.svg" alt="" class="brand-icon" width="28" height="28">
+        <div class="brand-text">
+          <span class="brand-title">SwingLab Pro</span>
+          <span id="header-active-subtitle" class="brand-subtitle">スイング読込中...</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="header-angle-badge" class="badge badge-angle">後方 DTL</span>
+        <button type="button" id="btn-open-import" class="btn btn-primary btn-sm">
+          <span>＋ 撮影/追加</span>
+        </button>
+        <button type="button" id="btn-open-settings" class="btn btn-ghost btn-icon" aria-label="設定">
+          ⚙
+        </button>
+      </div>
+    </header>
+
+    <main class="app-main">
+      <section id="view-analyze" class="view-pane is-active" aria-label="スイング解析"></section>
+      <section id="view-compare" class="view-pane" aria-label="プロ比較" hidden></section>
+      <section id="view-ai" class="view-pane" aria-label="AI診断" hidden></section>
+      <section id="view-library" class="view-pane" aria-label="履歴と撮影" hidden></section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="メインナビゲーション">
+      <button type="button" class="nav-item is-active" data-tab="analyze">
+        <span class="nav-icon" aria-hidden="true">📐</span>
+        <span class="nav-label">解析</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="compare">
+        <span class="nav-icon" aria-hidden="true">⚔️</span>
+        <span class="nav-label">プロ比較</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="ai">
+        <span class="nav-icon" aria-hidden="true">🧠</span>
+        <span class="nav-label">AI診断</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="library">
+        <span class="nav-icon" aria-hidden="true">📅</span>
+        <span class="nav-label">履歴・撮影</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 動画撮影 / インポート モーダル -->
+  <dialog id="modal-import" class="modal-dialog">
+    <form method="dialog" class="modal-card" id="form-import">
+      <div class="modal-header">
+        <h2>スイング撮影・動画インポート</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modal-import" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="helper-text">
+          Galaxy S23 Ultra のネイティブカメラ（60fps/120fpsスロー撮影推奨）または保存済み動画を取り込めます。
+        </p>
+
+        <div class="import-source-grid">
+          <label class="source-tile">
+            <input type="file" id="input-camera-file" accept="video/*" capture="environment" hidden>
+            <span class="tile-emoji">📹</span>
+            <span class="tile-title">カメラで撮影</span>
+            <span class="tile-sub">標準カメラ起動</span>
+          </label>
+          <label class="source-tile">
+            <input type="file" id="input-gallery-file" accept="video/*" hidden>
+            <span class="tile-emoji">📁</span>
+            <span class="tile-title">ギャラリーから選択</span>
+            <span class="tile-sub">MP4 / WebM / MOV</span>
+          </label>
+          <button type="button" id="btn-toggle-guided-cam" class="source-tile">
+            <span class="tile-emoji">🎯</span>
+            <span class="tile-title">ガイド付カメラ</span>
+            <span class="tile-sub">姿勢枠を表示して撮影</span>
+          </button>
+        </div>
+
+        <div id="guided-cam-panel" class="guided-cam-panel" hidden>
+          <div class="guided-stage">
+            <video id="guided-cam-video" playsinline muted autoplay></video>
+            <svg id="guided-cam-overlay" class="guided-cam-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <line x1="50" y1="8" x2="50" y2="92" stroke="#38bdf8" stroke-width="0.6" stroke-dasharray="2 2"/>
+              <circle cx="48" cy="24" r="5" fill="none" stroke="#38bdf8" stroke-width="0.7"/>
+              <line x1="48" y1="30" x2="44" y2="56" stroke="#f43f5e" stroke-width="0.9"/>
+              <line x1="20" y1="84" x2="80" y2="84" stroke="#a3e635" stroke-width="0.7" stroke-dasharray="3 2"/>
+            </svg>
+            <span id="guided-rec-badge" class="rec-badge" hidden>● REC 00:00</span>
+          </div>
+          <div class="guided-cam-controls">
+            <button type="button" id="btn-guided-start" class="btn btn-danger btn-sm">録画開始</button>
+            <button type="button" id="btn-guided-stop" class="btn btn-secondary btn-sm" disabled>録画停止して採用</button>
+            <button type="button" id="btn-guided-flip" class="btn btn-ghost btn-sm">カメラ切替</button>
+          </div>
+          <p id="guided-cam-status" class="helper-text"></p>
+        </div>
+
+        <div id="import-selected-file" class="selected-file-pill" hidden></div>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>撮影アングル</span>
+            <select id="import-angle">
+              <option value="dtl">後方 (DTL — 飛球線後方)</option>
+              <option value="faceon">正面 (Face-On)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>使用クラブ</span>
+            <select id="import-club">
+              <option value="driver">ドライバー (1W)</option>
+              <option value="iron">アイアン</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>撮影日付</span>
+            <input type="date" id="import-date">
+          </label>
+          <label class="field">
+            <span>タイトル</span>
+            <input type="text" id="import-title" placeholder="例: ドライバー練習 後方">
+          </label>
+        </div>
+
+        <label class="field">
+          <span>メモ（意識したポイント等）</span>
+          <textarea id="import-notes" rows="2" placeholder="例: 切り返しで右足粘り、前傾キープ意識"></textarea>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="modal-import">キャンセル</button>
+        <button type="submit" id="btn-save-import" class="btn btn-primary" disabled>保存して解析へ</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- スイング情報編集モーダル -->
+  <dialog id="modal-edit-swing" class="modal-dialog">
+    <form method="dialog" class="modal-card" id="form-edit-swing">
+      <div class="modal-header">
+        <h2>スイング情報を編集</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modal-edit-swing" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-swing-id">
+        <div class="form-grid">
+          <label class="field">
+            <span>タイトル</span>
+            <input type="text" id="edit-swing-title" required>
+          </label>
+          <label class="field">
+            <span>撮影日付</span>
+            <input type="date" id="edit-swing-date" required>
+          </label>
+          <label class="field">
+            <span>アングル</span>
+            <select id="edit-swing-angle">
+              <option value="dtl">後方 (DTL)</option>
+              <option value="faceon">正面 (Face-On)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>クラブ</span>
+            <select id="edit-swing-club">
+              <option value="driver">ドライバー</option>
+              <option value="iron">アイアン</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>メモ</span>
+          <textarea id="edit-swing-notes" rows="3"></textarea>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="modal-edit-swing">キャンセル</button>
+        <button type="submit" class="btn btn-primary">更新を保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 設定モーダル -->
+  <dialog id="modal-settings" class="modal-dialog">
+    <form method="dialog" class="modal-card" id="form-settings">
+      <div class="modal-header">
+        <h2>解析・AI・端末設定</h2>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="modal-settings" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <h3>Gemini マルチモーダルAI（任意）</h3>
+          <p class="helper-text">
+            未設定でも内蔵のバイオメカニクスAIが関節角度・軌道・プロ比較診断を実行します。
+            APIキーを設定すると実写フレーム画像を含めた詳細なパーソナル講評が利用できます（端末のブラウザ内にのみ保存）。
+          </p>
+          <label class="field">
+            <span>Gemini API Key</span>
+            <input type="password" id="settings-gemini-key" placeholder="AIza...（空欄なら内蔵AIを使用）" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>使用モデル</span>
+            <select id="settings-gemini-model">
+              <option value="gemini-2.5-flash">gemini-2.5-flash（高速・推奨）</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro（高精度）</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="settings-section">
+          <h3>Galaxy S23 Ultra 撮影・再生設定</h3>
+          <label class="field">
+            <span>標準フレームレート（コマ送り基準）</span>
+            <select id="settings-default-fps">
+              <option value="60">60 fps（標準・Galaxy標準動画）</option>
+              <option value="120">120 fps（スローモーション撮影）</option>
+              <option value="30">30 fps</option>
+            </select>
+          </label>
+          <div id="settings-storage-info" class="storage-info-box"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-reseed-demos" class="btn btn-ghost">デモ動画を再生成</button>
+        <button type="submit" class="btn btn-primary">設定を保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
