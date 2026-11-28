@@ -66,6 +66,8 @@ export class OverlayCanvas {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.angle = options.angle || 'dtl';
+    this.compact = Boolean(options.compact);
+    this.interactive = options.interactive !== false;
     this.getContentRect = options.getContentRect || (() => ({ x: 0, y: 0, width: canvas.clientWidth || 360, height: canvas.clientHeight || 450 }));
     this.onDrawingsChange = options.onDrawingsChange || null;
     this.onPointerTypeDetected = options.onPointerTypeDetected || null;
@@ -77,6 +79,7 @@ export class OverlayCanvas {
 
     this.overlayConfig = {
       guidesEnabled: true,
+      showLabels: true,
       activeGuides: {
         shaftPlane: true,
         elbowPlane: true,
@@ -322,6 +325,7 @@ export class OverlayCanvas {
   }
 
   _onPointerDown(e) {
+    if (!this.interactive) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (this.onPointerTypeDetected) {
       this.onPointerTypeDetected(e.pointerType);
@@ -447,25 +451,91 @@ export class OverlayCanvas {
     this.render();
   }
 
-  _drawPillLabel(ctx, x, y, text, color, bg = 'rgba(9, 14, 19, 0.85)') {
+  _drawPillLabel(ctx, x, y, text, color, bg = 'rgba(9, 14, 19, 0.76)', placedBoxes = null) {
     ctx.save();
-    ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-    const padX = 6;
+    const isSmall = this.compact || this.cssWidth < 260;
+    const fontSize = isSmall ? 9.5 : 10.5;
+    ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+    const padX = isSmall ? 4.5 : 5.5;
     const metrics = ctx.measureText(text);
     const w = metrics.width + padX * 2;
-    const h = 18;
-    const rx = clamp(x - w / 2, 4, this.cssWidth - w - 4);
-    const ry = clamp(y - h / 2, 34, this.cssHeight - h - 4);
+    const h = isSmall ? 15 : 17;
+    let rx = clamp(x - w / 2, 4, this.cssWidth - w - 4);
+    let ry = clamp(y - h / 2, 32, this.cssHeight - h - 4);
+
+    if (placedBoxes) {
+      const overlaps = (bx, by) =>
+        placedBoxes.some((b) => bx < b.x + b.w + 3 && bx + w + 3 > b.x && by < b.y + b.h + 2 && by + h + 2 > b.y);
+      let tries = 0;
+      while (overlaps(rx, ry) && tries < 6) {
+        ry = clamp(ry + (tries % 2 === 0 ? -(h + 3) : (h + 3) * Math.ceil((tries + 1) / 2)), 32, this.cssHeight - h - 4);
+        tries += 1;
+      }
+      placedBoxes.push({ x: rx, y: ry, w, h });
+    }
+
     ctx.fillStyle = bg;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.roundRect(rx, ry, w, h, 9);
+    ctx.roundRect(rx, ry, w, h, h / 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = color;
     ctx.textBaseline = 'middle';
     ctx.fillText(text, rx + padX, ry + h / 2 + 0.5);
+    ctx.restore();
+  }
+
+  _renderTelemetryBar(ctx, items) {
+    if (this.overlayConfig.showLabels === false || !items || items.length === 0) return;
+    ctx.save();
+    const isSmall = this.compact || this.cssWidth < 260;
+    const fontSize = isSmall ? 9.5 : 10.5;
+    const padX = isSmall ? 4.5 : 6;
+    const chipH = isSmall ? 15 : 17;
+    const gap = 4;
+    const marginX = 6;
+    const marginBottom = 6;
+    const maxW = Math.max(40, this.cssWidth - marginX * 2);
+
+    ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+
+    // Measure & wrap into rows (drawn upward from bottom edge so body stays clear)
+    const rows = [[]];
+    let rowW = 0;
+    for (const item of items) {
+      const text = isSmall && item.short ? item.short : item.text;
+      const w = Math.ceil(ctx.measureText(text).width + padX * 2);
+      if (rows[rows.length - 1].length > 0 && rowW + gap + w > maxW) {
+        rows.push([]);
+        rowW = 0;
+      }
+      rows[rows.length - 1].push({ text, color: item.color, w });
+      rowW += (rowW > 0 ? gap : 0) + w;
+    }
+
+    const totalH = rows.length * chipH + (rows.length - 1) * gap;
+    let curY = this.cssHeight - marginBottom - totalH;
+
+    for (const row of rows) {
+      let curX = marginX;
+      for (const chip of row) {
+        ctx.fillStyle = 'rgba(9, 14, 19, 0.72)';
+        ctx.strokeStyle = chip.color;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.roundRect(curX, curY, chip.w, chipH, chipH / 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = chip.color;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(chip.text, curX + padX, curY + chipH / 2 + 0.5);
+        curX += chip.w + gap;
+      }
+      curY += chipH + gap;
+    }
     ctx.restore();
   }
 
@@ -479,19 +549,24 @@ export class OverlayCanvas {
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
 
     const aspect = this._getAspect();
+    const telemetry = [];
+    const placedBoxes = [];
 
     // Layer 1: One-Touch Reference Guides
     if (this.overlayConfig.guidesEnabled) {
-      this._renderGuides(ctx, aspect);
+      this._renderGuides(ctx, aspect, telemetry, placedBoxes);
     }
 
     // Layer 2: Head / Upper / Lower / Axis Body Lines
     if (this.pose?.joints) {
-      this._renderBodyParts(ctx, aspect);
+      this._renderBodyParts(ctx, aspect, telemetry);
     }
 
     // Layer 3: Custom User Lines, Angles, Circles, Freehand
-    this._renderCustomDrawings(ctx, aspect);
+    this._renderCustomDrawings(ctx, aspect, placedBoxes);
+
+    // Layer 4: Non-intrusive bottom-edge telemetry chips (avoids overlapping body)
+    this._renderTelemetryBar(ctx, telemetry);
 
     // Pending 3-point angle points
     if (this.pendingAnglePoints.length > 0) {
@@ -533,17 +608,17 @@ export class OverlayCanvas {
     ctx.restore();
   }
 
-  _renderGuides(ctx, aspect) {
+  _renderGuides(ctx, aspect, telemetry, placedBoxes) {
     const active = this.overlayConfig.activeGuides || {};
     const styleMap = {
-      shaftPlane: { color: '#a3e635', dash: [7, 5], label: 'シャフト' },
+      shaftPlane: { color: '#a3e635', dash: [6, 5], label: 'シャフト' },
       elbowPlane: { color: '#38bdf8', dash: [5, 5], label: 'エルボー' },
-      buttLine: { color: '#fb923c', dash: [6, 4], label: 'お尻の壁' },
+      buttLine: { color: '#fb923c', dash: [5, 4], label: 'お尻の壁' },
       spineGuide: { color: '#f43f5e', dash: [4, 4], label: '前傾基準' },
       headBox: { color: '#38bdf8', dash: [4, 4], label: '頭枠' },
-      centerAxis: { color: '#f43f5e', dash: [6, 4], label: 'センター軸' },
-      leadWall: { color: '#22c55e', dash: [6, 4], label: '左の壁' },
-      trailWall: { color: '#fb923c', dash: [6, 4], label: '右の壁' },
+      centerAxis: { color: '#f43f5e', dash: [5, 4], label: 'センター軸' },
+      leadWall: { color: '#22c55e', dash: [5, 4], label: '左の壁' },
+      trailWall: { color: '#fb923c', dash: [5, 4], label: '右の壁' },
       ballLine: { color: '#a3e635', dash: [5, 5], label: 'ボール線' },
     };
 
@@ -552,13 +627,21 @@ export class OverlayCanvas {
         ? ['centerAxis', 'leadWall', 'trailWall', 'ballLine', 'headBox']
         : ['shaftPlane', 'elbowPlane', 'buttLine', 'spineGuide', 'headBox'];
 
+    const activeGuideKey =
+      this.activeInteraction?.hit?.kind === 'guide-pt' || this.activeInteraction?.hit?.kind === 'guide-circle'
+        ? this.activeInteraction.hit.gKey
+        : null;
+    const isSmall = this.compact || this.cssWidth < 260;
+
     for (const key of allowedKeys) {
       if (!active[key] || !this.guides[key]) continue;
       const g = this.guides[key];
       const st = styleMap[key];
+      const isDraggingThis = activeGuideKey === key;
       ctx.save();
+      ctx.globalAlpha = isDraggingThis ? 0.95 : 0.62;
       ctx.strokeStyle = st.color;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = isDraggingThis ? 2 : isSmall ? 1.2 : 1.5;
       ctx.setLineDash(st.dash);
 
       if (g.a && g.b) {
@@ -572,19 +655,28 @@ export class OverlayCanvas {
 
         if (key === 'spineGuide') {
           const deg = Math.round(calcLineTiltFromVertical(g.a, g.b, aspect));
-          this._drawPillLabel(ctx, pb.x + 34, pb.y - 6, `${st.label} ${deg}°`, st.color);
-        } else if (key === 'elbowPlane') {
-          this._drawPillLabel(ctx, (pa.x + pb.x) * 0.5, (pa.y + pb.y) * 0.5 - 14, st.label, st.color);
-        } else {
-          this._drawPillLabel(ctx, pb.x, pb.y - 10, st.label, st.color);
+          if (!this.pose?.joints || !this.overlayConfig.bodyParts?.axis) {
+            telemetry.push({ text: `前傾基準 ${deg}°`, short: `前傾${deg}°`, color: st.color });
+          }
+          if (isDraggingThis) {
+            ctx.globalAlpha = 1;
+            this._drawPillLabel(ctx, pb.x + 28, pb.y - 10, `${st.label} ${deg}°`, st.color, undefined, placedBoxes);
+          }
+        } else if (isDraggingThis) {
+          ctx.globalAlpha = 1;
+          this._drawPillLabel(ctx, pb.x, pb.y - 14, st.label, st.color, undefined, placedBoxes);
         }
 
-        if (this.tool === 'select') {
-          ctx.fillStyle = st.color;
+        if (this.interactive && this.tool === 'select') {
+          ctx.globalAlpha = isDraggingThis ? 0.95 : 0.55;
+          ctx.fillStyle = 'rgba(9, 14, 19, 0.7)';
+          ctx.strokeStyle = st.color;
+          ctx.lineWidth = 1.4;
           for (const hp of [pa, pb]) {
             ctx.beginPath();
-            ctx.arc(hp.x, hp.y, 4.5, 0, Math.PI * 2);
+            ctx.arc(hp.x, hp.y, isDraggingThis ? 4.5 : 3.2, 0, Math.PI * 2);
             ctx.fill();
+            ctx.stroke();
           }
         }
       } else if (g.cx != null) {
@@ -594,28 +686,34 @@ export class OverlayCanvas {
         ctx.arc(pc.x, pc.y, rPx, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
-        this._drawPillLabel(ctx, pc.x, pc.y - rPx - 12, st.label, st.color);
+        if (isDraggingThis) {
+          ctx.globalAlpha = 1;
+          this._drawPillLabel(ctx, pc.x, pc.y - rPx - 12, st.label, st.color, undefined, placedBoxes);
+        }
       }
       ctx.restore();
     }
   }
 
-  _renderBodyParts(ctx, aspect) {
+  _renderBodyParts(ctx, aspect, telemetry) {
     const parts = this.overlayConfig.bodyParts || {};
     const j = this.pose.joints;
     const base = this.pose.addressJoints || j;
+    const isSmall = this.compact || this.cssWidth < 260;
+    const wScale = isSmall ? 0.72 : 0.85;
 
-    const drawSeg = (a, b, color, width = 3, glow = false) => {
+    const drawSeg = (a, b, color, width = 2.6, glow = false, alpha = 0.76) => {
       if (!a || !b) return;
       const pa = this._normToPx(a);
       const pb = this._normToPx(b);
       ctx.save();
+      ctx.globalAlpha = alpha;
       ctx.strokeStyle = color;
-      ctx.lineWidth = width;
+      ctx.lineWidth = Math.max(1.2, width * wScale);
       ctx.lineCap = 'round';
       if (glow) {
         ctx.shadowColor = color;
-        ctx.shadowBlur = 8;
+        ctx.shadowBlur = isSmall ? 2 : 4;
       }
       ctx.beginPath();
       ctx.moveTo(pa.x, pa.y);
@@ -624,13 +722,14 @@ export class OverlayCanvas {
       ctx.restore();
     };
 
-    const drawNode = (pt, color, r = 4) => {
+    const drawNode = (pt, color, r = 3) => {
       if (!pt) return;
       const p = this._normToPx(pt);
       ctx.save();
+      ctx.globalAlpha = 0.8;
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, Math.max(2, r * wScale), 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     };
@@ -638,38 +737,35 @@ export class OverlayCanvas {
     // 1. 下半身 (Lower Body — Emerald #22c55e)
     if (parts.lower) {
       const c = '#22c55e';
-      drawSeg(j.lHip, j.rHip, c, 3.5);
-      drawSeg(j.lHip, j.lKnee, c, 3);
-      drawSeg(j.lKnee, j.lAnkle, c, 3);
-      drawSeg(j.rHip, j.rKnee, c, 3);
-      drawSeg(j.rKnee, j.rAnkle, c, 3);
+      drawSeg(j.lHip, j.rHip, c, 2.8);
+      drawSeg(j.lHip, j.lKnee, c, 2.4);
+      drawSeg(j.lKnee, j.lAnkle, c, 2.4);
+      drawSeg(j.rHip, j.rKnee, c, 2.4);
+      drawSeg(j.rKnee, j.rAnkle, c, 2.4);
       drawNode(j.lHip, c);
       drawNode(j.rHip, c);
       drawNode(j.lKnee, c);
       drawNode(j.rKnee, c);
       const kneeAngle = Math.round(calcAngle3Points(j.lHip, j.lKnee, j.lAnkle, aspect));
-      const kp = this._normToPx(j.lKnee);
-      this._drawPillLabel(ctx, kp.x - 28, kp.y, `膝 ${kneeAngle}°`, c);
+      telemetry.push({ text: `膝 ${kneeAngle}°`, short: `膝${kneeAngle}°`, color: c });
     }
 
     // 2. 上半身 (Upper Body — Amber #f59e0b)
     if (parts.upper) {
       const c = '#f59e0b';
-      drawSeg(j.lShoulder, j.rShoulder, c, 3.5);
-      drawSeg(j.lShoulder, j.lElbow, c, 2.8);
-      drawSeg(j.lElbow, j.lWrist, c, 2.8);
-      drawSeg(j.rShoulder, j.rElbow, c, 2.8);
-      drawSeg(j.rElbow, j.rWrist, c, 2.8);
-      drawSeg(j.lShoulder, j.lHip, 'rgba(245, 158, 11, 0.55)', 2);
-      drawSeg(j.rShoulder, j.rHip, 'rgba(245, 158, 11, 0.55)', 2);
+      drawSeg(j.lShoulder, j.rShoulder, c, 2.8);
+      drawSeg(j.lShoulder, j.lElbow, c, 2.2);
+      drawSeg(j.lElbow, j.lWrist, c, 2.2);
+      drawSeg(j.rShoulder, j.rElbow, c, 2.2);
+      drawSeg(j.rElbow, j.rWrist, c, 2.2);
+      drawSeg(j.lShoulder, j.lHip, 'rgba(245, 158, 11, 0.4)', 1.6);
+      drawSeg(j.rShoulder, j.rHip, 'rgba(245, 158, 11, 0.4)', 1.6);
       drawNode(j.lShoulder, c);
       drawNode(j.rShoulder, c);
       drawNode(j.lElbow, c);
       drawNode(j.rElbow, c);
-      const midShoulder = { x: (j.lShoulder.x + j.rShoulder.x) * 0.5, y: (j.lShoulder.y + j.rShoulder.y) * 0.5 };
-      const sp = this._normToPx(midShoulder);
       const leadArm = Math.round(calcAngle3Points(j.lShoulder, j.lElbow, j.lWrist, aspect));
-      this._drawPillLabel(ctx, sp.x + 34, sp.y - 8, `左腕 ${leadArm}°`, c);
+      telemetry.push({ text: `左腕 ${leadArm}°`, short: `腕${leadArm}°`, color: c });
     }
 
     // 3. 頭 (Head — Sky Blue #38bdf8)
@@ -678,60 +774,59 @@ export class OverlayCanvas {
       const hp = this._normToPx(j.head);
       const bp = this._normToPx(base.head || j.head);
       ctx.save();
+      ctx.globalAlpha = 0.72;
       ctx.strokeStyle = c;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = isSmall ? 1.5 : 1.9;
       ctx.beginPath();
-      ctx.arc(hp.x, hp.y, 14, 0, Math.PI * 2);
+      ctx.arc(hp.x, hp.y, isSmall ? 8.5 : 11, 0, Math.PI * 2);
       ctx.stroke();
 
       // Address head origin cross + drift vector
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.moveTo(bp.x - 7, bp.y);
-      ctx.lineTo(bp.x + 7, bp.y);
-      ctx.moveTo(bp.x, bp.y - 7);
-      ctx.lineTo(bp.x, bp.y + 7);
+      ctx.moveTo(bp.x - 5, bp.y);
+      ctx.lineTo(bp.x + 5, bp.y);
+      ctx.moveTo(bp.x, bp.y - 5);
+      ctx.lineTo(bp.x, bp.y + 5);
       ctx.moveTo(bp.x, bp.y);
       ctx.lineTo(hp.x, hp.y);
       ctx.stroke();
       ctx.restore();
 
       const driftCm = (distance2D(base.head || j.head, j.head, aspect) * 175).toFixed(1);
-      this._drawPillLabel(ctx, hp.x, hp.y - 24, `頭 ブレ ${driftCm}cm`, c);
+      telemetry.push({ text: `頭ブレ ${driftCm}cm`, short: `頭${driftCm}cm`, color: c });
     }
 
     // 4. 軸ライン (Spine Axis — Rose Red #f43f5e)
     if (parts.axis && j.neck && j.pelvis) {
       const c = '#f43f5e';
-      // Vertical plumb reference through pelvis
       const pelPx = this._normToPx(j.pelvis);
       const neckPx = this._normToPx(j.neck);
       ctx.save();
-      ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+      ctx.lineWidth = 1.2;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.moveTo(pelPx.x, pelPx.y + 18);
-      ctx.lineTo(pelPx.x, neckPx.y - 28);
+      ctx.moveTo(pelPx.x, pelPx.y + 14);
+      ctx.lineTo(pelPx.x, neckPx.y - 20);
       ctx.stroke();
       ctx.restore();
 
-      // Main spine axis line extended slightly above neck
       const extNeck = {
-        x: j.neck.x + (j.neck.x - j.pelvis.x) * 0.35,
-        y: j.neck.y + (j.neck.y - j.pelvis.y) * 0.35,
+        x: j.neck.x + (j.neck.x - j.pelvis.x) * 0.28,
+        y: j.neck.y + (j.neck.y - j.pelvis.y) * 0.28,
       };
-      drawSeg(j.pelvis, extNeck, c, 4.2, true);
-      drawNode(j.pelvis, c, 5);
-      drawNode(j.neck, c, 5);
+      drawSeg(j.pelvis, extNeck, c, 3.0, true, 0.8);
+      drawNode(j.pelvis, c, 3.6);
+      drawNode(j.neck, c, 3.6);
 
       const spineDeg = Math.round(calcLineTiltFromVertical(j.pelvis, j.neck, aspect));
-      this._drawPillLabel(ctx, (pelPx.x + neckPx.x) * 0.5 - 32, (pelPx.y + neckPx.y) * 0.5, `軸 ${spineDeg}°`, c);
+      telemetry.push({ text: `軸 ${spineDeg}°`, short: `軸${spineDeg}°`, color: c });
     }
 
     // Calibrate handles
-    if (this.tool === 'calibrate') {
+    if (this.interactive && this.tool === 'calibrate') {
       for (const pt of Object.values(j)) {
         const p = this._normToPx(pt);
         ctx.save();
@@ -747,7 +842,8 @@ export class OverlayCanvas {
     }
   }
 
-  _renderCustomDrawings(ctx, aspect) {
+  _renderCustomDrawings(ctx, aspect, placedBoxes) {
+    const showLabels = this.overlayConfig.showLabels !== false;
     for (const item of this.drawings) {
       ctx.save();
       ctx.strokeStyle = item.color || '#facc15';
@@ -764,13 +860,23 @@ export class OverlayCanvas {
         ctx.lineTo(pb.x, pb.y);
         ctx.stroke();
 
-        const tiltV = Math.round(calcLineTiltFromVertical(item.a, item.b, aspect));
-        this._drawPillLabel(ctx, (pa.x + pb.x) / 2, (pa.y + pb.y) / 2 - 12, `${tiltV}°`, item.color);
+        if (showLabels) {
+          const tiltV = Math.round(calcLineTiltFromVertical(item.a, item.b, aspect));
+          const dx = pb.x - pa.x;
+          const dy = pb.y - pa.y;
+          const len = Math.max(1, Math.hypot(dx, dy));
+          // Offset label along line normal away from the stroke itself
+          const nx = -dy / len;
+          const ny = dx / len;
+          const lx = (pa.x + pb.x) / 2 + nx * 16;
+          const ly = (pa.y + pb.y) / 2 + ny * 16;
+          this._drawPillLabel(ctx, lx, ly, `${tiltV}°`, item.color, undefined, placedBoxes);
+        }
 
-        if (this.tool === 'select') {
+        if (this.interactive && this.tool === 'select') {
           for (const hp of [pa, pb]) {
             ctx.beginPath();
-            ctx.arc(hp.x, hp.y, 5, 0, Math.PI * 2);
+            ctx.arc(hp.x, hp.y, 4.5, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -791,19 +897,28 @@ export class OverlayCanvas {
         while (diff < -Math.PI) diff += Math.PI * 2;
         ctx.beginPath();
         ctx.moveTo(pb.x, pb.y);
-        ctx.arc(pb.x, pb.y, 24, a1, a1 + diff, diff < 0);
+        ctx.arc(pb.x, pb.y, 20, a1, a1 + diff, diff < 0);
         ctx.closePath();
-        ctx.globalAlpha = 0.24;
+        ctx.globalAlpha = 0.2;
         ctx.fill();
         ctx.globalAlpha = 1;
 
-        const deg = calcAngle3Points(item.a, item.b, item.c, aspect);
-        this._drawPillLabel(ctx, pb.x, pb.y - 22, `${deg.toFixed(1)}°`, item.color);
+        if (showLabels) {
+          const deg = calcAngle3Points(item.a, item.b, item.c, aspect);
+          // Place angle label along the exterior bisector so it never covers the joint or legs
+          const bisector = a1 + diff * 0.5 + Math.PI;
+          const offsetDist = 28;
+          const lx = pb.x + Math.cos(bisector) * offsetDist;
+          const ly = pb.y + Math.sin(bisector) * offsetDist;
+          this._drawPillLabel(ctx, lx, ly, `${deg.toFixed(1)}°`, item.color, undefined, placedBoxes);
+        }
 
-        for (const hp of [pa, pb, pc]) {
-          ctx.beginPath();
-          ctx.arc(hp.x, hp.y, 4.5, 0, Math.PI * 2);
-          ctx.fill();
+        if (this.interactive) {
+          for (const hp of [pa, pb, pc]) {
+            ctx.beginPath();
+            ctx.arc(hp.x, hp.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       } else if (item.type === 'circle') {
         const pc = this._normToPx(item.center);

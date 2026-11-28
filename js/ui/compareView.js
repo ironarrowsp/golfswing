@@ -170,6 +170,7 @@ export function mountCompareView(container, callbacks) {
       <div class="dock-body" data-dock-panel="lines" hidden>
         <div class="chip-strip">
           <button type="button" id="btn-cmp-toggle-lines" class="chip is-active">基準線・軸ライン表示</button>
+          <button type="button" id="btn-cmp-toggle-labels" class="chip is-active">🏷 数値</button>
           <button type="button" id="btn-cmp-part-head" class="chip is-active"><span class="part-dot" style="background:var(--part-head)"></span>頭</button>
           <button type="button" id="btn-cmp-part-axis" class="chip is-active"><span class="part-dot" style="background:var(--part-axis)"></span>軸</button>
         </div>
@@ -209,8 +210,16 @@ export function mountCompareView(container, callbacks) {
       .join('');
   }
 
-  userOverlay = new OverlayCanvas(userOvCanvas, { getContentRect: () => userAdapter?.getContentRect() });
-  proOverlay = new OverlayCanvas(proOvCanvas, { getContentRect: () => proAdapter?.getContentRect() });
+  userOverlay = new OverlayCanvas(userOvCanvas, {
+    getContentRect: () => userAdapter?.getContentRect(),
+    compact: true,
+    interactive: false,
+  });
+  proOverlay = new OverlayCanvas(proOvCanvas, {
+    getContentRect: () => proAdapter?.getContentRect(),
+    compact: true,
+    interactive: false,
+  });
 
   function syncPlayButtons() {
     const userPlaying = Boolean(userAdapter?.isPlaying());
@@ -287,14 +296,17 @@ export function mountCompareView(container, callbacks) {
   }
 
   function applyOverlayState() {
-    const { showProLines, bodyParts, guidesEnabled, activeGuides } = getState().overlayConfig;
+    const { showProLines, showLabels, bodyParts, guidesEnabled, activeGuides } = getState().overlayConfig;
     const cfg = {
       guidesEnabled: showProLines && guidesEnabled,
+      showLabels: showProLines && showLabels !== false,
       activeGuides,
       bodyParts: showProLines ? bodyParts : { head: false, upper: false, lower: false, axis: false },
     };
     userOverlay.setConfig(cfg);
     proOverlay.setConfig(cfg);
+    const labelBtn = container.querySelector('#btn-cmp-toggle-labels');
+    if (labelBtn) labelBtn.classList.toggle('is-active', showLabels !== false);
   }
 
   async function loadUserSide() {
@@ -730,6 +742,13 @@ export function mountCompareView(container, callbacks) {
     const cfg = getState().overlayConfig;
     cfg.showProLines = !cfg.showProLines;
     e.currentTarget.classList.toggle('is-active', cfg.showProLines);
+    applyOverlayState();
+  });
+
+  container.querySelector('#btn-cmp-toggle-labels').addEventListener('click', (e) => {
+    const cfg = getState().overlayConfig;
+    cfg.showLabels = cfg.showLabels === false;
+    e.currentTarget.classList.toggle('is-active', cfg.showLabels);
     applyOverlayState();
   });
 

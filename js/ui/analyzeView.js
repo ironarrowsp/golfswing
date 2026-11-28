@@ -78,6 +78,7 @@ export function mountAnalyzeView(container, callbacks) {
           <div class="panel-row">
             <div style="display: flex; gap: 4px; flex-wrap: wrap;">
               <button type="button" id="btn-toggle-guides" class="chip is-active">📏 基準線 ON</button>
+              <button type="button" id="btn-toggle-labels" class="chip is-active">🏷 数値 ON</button>
               <button type="button" id="btn-autofit-guides" class="btn btn-sm">自動フィット</button>
               <button type="button" id="btn-detect-pose" class="chip">🪄 AI姿勢</button>
             </div>
@@ -189,6 +190,13 @@ export function mountAnalyzeView(container, callbacks) {
     const toggleBtn = container.querySelector('#btn-toggle-guides');
     toggleBtn.classList.toggle('is-active', overlayConfig.guidesEnabled);
     toggleBtn.textContent = overlayConfig.guidesEnabled ? '📏 基準線 ON' : '📏 基準線 OFF';
+
+    const labelBtn = container.querySelector('#btn-toggle-labels');
+    if (labelBtn) {
+      const show = overlayConfig.showLabels !== false;
+      labelBtn.classList.toggle('is-active', show);
+      labelBtn.textContent = show ? '🏷 数値 ON' : '🏷 数値 OFF';
+    }
   }
 
   function renderPhasePills() {
@@ -416,6 +424,13 @@ export function mountAnalyzeView(container, callbacks) {
   container.querySelector('#btn-toggle-guides').addEventListener('click', () => {
     const next = !getState().overlayConfig.guidesEnabled;
     updateOverlayConfig({ guidesEnabled: next });
+    overlay.setConfig(getState().overlayConfig);
+    renderGuideChips();
+  });
+
+  container.querySelector('#btn-toggle-labels').addEventListener('click', () => {
+    const next = getState().overlayConfig.showLabels === false;
+    updateOverlayConfig({ showLabels: next });
     overlay.setConfig(getState().overlayConfig);
     renderGuideChips();
   });

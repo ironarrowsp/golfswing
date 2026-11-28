@@ -59,6 +59,7 @@ const state = {
       lower: true,
       axis: true,
     },
+    showLabels: true,
     showProLines: true,
   },
   settings: initialSettings,
