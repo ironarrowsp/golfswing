@@ -562,7 +562,7 @@ export const SWING_PROFILES = {
         neck: { x: 0.45, y: 0.35 },
         pelvis: { x: 0.29, y: 0.54 },
         clubGrip: { x: 0.49, y: 0.61 },
-        ball: { x: 0.79, y: 0.86 },
+        ball: { x: 0.785, y: 0.892 },
       },
       poseTransform: {
         flipX: false,
@@ -875,7 +875,7 @@ SWING_PROFILES.rory_dtl_iron.referenceVideo = {
     neck: { x: 0.48, y: 0.40 },
     pelvis: { x: 0.32, y: 0.61 },
     clubGrip: { x: 0.50, y: 0.67 },
-    ball: { x: 0.72, y: 0.93 },
+    ball: { x: 0.722, y: 0.922 },
   },
   poseTransform: {
     flipX: false,

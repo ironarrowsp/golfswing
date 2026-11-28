@@ -18,12 +18,55 @@ export const GUIDE_LABELS = {
   ballLine: 'ボール基準線',
 };
 
-export function createDefaultGuides(angle = 'dtl', joints = null) {
+function clipRayToBox(origin, dir, minX = 0.04, maxX = 0.96, minY = 0.06, maxY = 0.96) {
+  let tMin = -Infinity;
+  let tMax = Infinity;
+  const eps = 1e-6;
+
+  if (Math.abs(dir.x) < eps) {
+    if (origin.x < minX || origin.x > maxX) return null;
+  } else {
+    let t1 = (minX - origin.x) / dir.x;
+    let t2 = (maxX - origin.x) / dir.x;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+  }
+
+  if (Math.abs(dir.y) < eps) {
+    if (origin.y < minY || origin.y > maxY) return null;
+  } else {
+    let t1 = (minY - origin.y) / dir.y;
+    let t2 = (maxY - origin.y) / dir.y;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+  }
+
+  if (tMin > tMax) return null;
+  return { tMin, tMax };
+}
+
+function isLegacyPlaceholderBall(ball, grip) {
+  if (!ball || !grip) return false;
+  return Math.abs(ball.y - 0.85) < 0.002 && Math.abs(ball.x - (grip.x + 0.14)) < 0.015;
+}
+
+export function createDefaultGuides(angle = 'dtl', joints = null, options = {}) {
+  const aspect = Math.max(0.3, Number(options.aspect) || 0.8);
+  const club = options.club === 'iron' || options.club === 'wedge' ? 'iron' : 'driver';
+
   if (angle === 'faceon') {
     const head = joints?.head || { x: 0.51, y: 0.24 };
     const lHip = joints?.lHip || { x: 0.42, y: 0.52 };
     const rHip = joints?.rHip || { x: 0.57, y: 0.52 };
-    const ball = joints?.ball || { x: 0.42, y: 0.85 };
+    const grip = joints?.clubGrip || { x: 0.48, y: 0.58 };
+    const ankleY =
+      joints?.lAnkle && joints?.rAnkle
+        ? Math.max(joints.lAnkle.y, joints.rAnkle.y)
+        : joints?.lAnkle?.y || joints?.rAnkle?.y || 0.86;
+    const rawBall = joints?.ball && !isLegacyPlaceholderBall(joints.ball, grip) ? joints.ball : null;
+    const ball = rawBall || { x: grip.x, y: clamp(ankleY + 0.02, 0.72, 0.96) };
     return {
       centerAxis: { a: { x: head.x, y: 0.12 }, b: { x: head.x, y: 0.88 } },
       leadWall: { a: { x: lHip.x - 0.04, y: 0.2 }, b: { x: lHip.x - 0.04, y: 0.88 } },
@@ -37,22 +80,95 @@ export function createDefaultGuides(angle = 'dtl', joints = null) {
   const head = joints?.head || { x: 0.44, y: 0.25 };
   const neck = joints?.neck || { x: 0.41, y: 0.32 };
   const pelvis = joints?.pelvis || { x: 0.30, y: 0.53 };
-  const grip = joints?.clubGrip || { x: 0.525, y: 0.575 };
-  const ball = joints?.ball || { x: 0.74, y: 0.85 };
+  const rawGrip = joints?.clubGrip || { x: 0.525, y: 0.575 };
+  const ankleY =
+    joints?.lAnkle && joints?.rAnkle
+      ? Math.max(joints.lAnkle.y, joints.rAnkle.y)
+      : joints?.lAnkle?.y || joints?.rAnkle?.y || 0.86;
+  const bodyH = clamp(ankleY - head.y, 0.25, 0.8);
+  const facing = rawGrip.x - pelvis.x >= -0.01 ? 1 : -1;
 
-  // Extend shaft plane from ball through grip up into backswing space
-  const dx = grip.x - ball.x;
-  const dy = grip.y - ball.y;
-  const shaftTop = { x: ball.x + dx * 2.4, y: ball.y + dy * 2.4 };
-  const elbowTop = { x: shaftTop.x, y: shaftTop.y - 0.11 };
-  const elbowBase = { x: ball.x, y: ball.y - 0.11 };
+  // MediaPipe tracks wrist bone center; actual club grip sits ~3.2% of body height lower in hands.
+  // Kinematic demo profiles already encode exact shaft-aligned clubGrip + clubHead.
+  const isKinematic = Boolean(joints?.clubHead && joints?.ball && !isLegacyPlaceholderBall(joints.ball, rawGrip));
+  const grip = isKinematic
+    ? { x: rawGrip.x, y: rawGrip.y }
+    : { x: rawGrip.x, y: clamp(rawGrip.y + bodyH * 0.032, 0.1, 0.92) };
+
+  const explicitBall =
+    joints?.ball && !isLegacyPlaceholderBall(joints.ball, rawGrip)
+      ? { x: joints.ball.x, y: joints.ball.y }
+      : null;
+
+  let ball;
+  if (explicitBall) {
+    ball = explicitBall;
+  } else {
+    // Aspect-ratio-aware DTL address shaft plane angle (driver ~47deg, iron ~55deg from horizontal)
+    const groundY = clamp(ankleY + bodyH * 0.03, grip.y + bodyH * 0.24, 0.96);
+    const dy = Math.max(0.08, groundY - grip.y);
+    const lieDeg = club === 'iron' ? 53 : 47;
+    const dxNorm = dy / Math.tan((lieDeg * Math.PI) / 180) / aspect;
+    ball = {
+      x: clamp(grip.x + facing * dxNorm, 0.05, 0.95),
+      y: groundY,
+    };
+  }
+
+  // Shaft direction vector from ball through grip upward into backswing space
+  const dir = { x: grip.x - ball.x, y: grip.y - ball.y };
+  const topYLimit = clamp(head.y - bodyH * 0.22, 0.07, 0.30);
+  const shaftClip = clipRayToBox(ball, dir, 0.04, 0.96, topYLimit, Math.min(0.97, ball.y + 0.005));
+  const tShaftTop = shaftClip ? clamp(shaftClip.tMax, 1.4, 3.2) : 2.2;
+  const shaftTop = {
+    x: ball.x + dir.x * tShaftTop,
+    y: ball.y + dir.y * tShaftTop,
+  };
+
+  // Elbow plane: strictly parallel to shaftPlane, passing through trail elbow at address
+  const trailElbow = facing >= 0 ? joints?.rElbow || joints?.lElbow : joints?.lElbow || joints?.rElbow;
+  let elbowAnchor;
+  if (trailElbow) {
+    elbowAnchor = { x: trailElbow.x, y: trailElbow.y };
+  } else {
+    elbowAnchor = { x: grip.x - facing * bodyH * 0.05, y: grip.y - bodyH * 0.16 };
+  }
+
+  // Ensure elbow plane sits clearly above shaft plane (perpendicular offset in pixel space)
+  const cross = (elbowAnchor.x - ball.x) * dir.y - (elbowAnchor.y - ball.y) * dir.x;
+  const signedAbove = facing >= 0 ? cross : -cross;
+  if (signedAbove < 0.004) {
+    elbowAnchor = { x: grip.x, y: grip.y - bodyH * 0.16 };
+  }
+
+  // Intersect the parallel ray through elbowAnchor with the same bottom y (= ball.y) & upper box
+  const elbowClip = clipRayToBox(elbowAnchor, dir, 0.04, 0.96, topYLimit, Math.min(0.97, ball.y));
+  let elbowBase;
+  let elbowTop;
+  if (elbowClip && elbowClip.tMax > elbowClip.tMin + 0.2) {
+    elbowBase = {
+      x: elbowAnchor.x + dir.x * elbowClip.tMin,
+      y: elbowAnchor.y + dir.y * elbowClip.tMin,
+    };
+    elbowTop = {
+      x: elbowAnchor.x + dir.x * elbowClip.tMax,
+      y: elbowAnchor.y + dir.y * elbowClip.tMax,
+    };
+  } else {
+    const sy = elbowAnchor.y - grip.y;
+    const sx = elbowAnchor.x - grip.x;
+    elbowBase = { x: clamp(ball.x + sx, 0.04, 0.96), y: clamp(ball.y + sy, 0.06, 0.96) };
+    elbowTop = { x: clamp(shaftTop.x + sx, 0.04, 0.96), y: clamp(shaftTop.y + sy, 0.06, 0.96) };
+  }
+
+  const buttX = clamp(pelvis.x - facing * Math.max(0.03, bodyH * 0.07), 0.04, 0.96);
 
   return {
     shaftPlane: { a: ball, b: shaftTop },
     elbowPlane: { a: elbowBase, b: elbowTop },
-    buttLine: { a: { x: pelvis.x - 0.04, y: 0.22 }, b: { x: pelvis.x - 0.04, y: 0.88 } },
+    buttLine: { a: { x: buttX, y: clamp(head.y - 0.04, 0.12, 0.35) }, b: { x: buttX, y: clamp(ankleY + 0.03, 0.78, 0.95) } },
     spineGuide: { a: pelvis, b: neck },
-    headBox: { cx: head.x, cy: head.y, r: 0.052 },
+    headBox: { cx: head.x, cy: head.y, r: clamp(bodyH * 0.095, 0.036, 0.065) },
   };
 }
 
@@ -66,10 +182,12 @@ export class OverlayCanvas {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.angle = options.angle || 'dtl';
+    this.club = options.club || 'driver';
     this.compact = Boolean(options.compact);
     this.interactive = options.interactive !== false;
     this.getContentRect = options.getContentRect || (() => ({ x: 0, y: 0, width: canvas.clientWidth || 360, height: canvas.clientHeight || 450 }));
     this.onDrawingsChange = options.onDrawingsChange || null;
+    this.onGuidesChange = options.onGuidesChange || null;
     this.onPointerTypeDetected = options.onPointerTypeDetected || null;
     this.onJointCalibrated = options.onJointCalibrated || null;
 
@@ -141,9 +259,14 @@ export class OverlayCanvas {
     this.contentRect = this.getContentRect() || { x: 0, y: 0, width: w, height: h };
   }
 
-  setAngle(angle, joints = null) {
+  setAngle(angle, joints = null, options = {}) {
     this.angle = angle;
-    this.guides = createDefaultGuides(angle, joints);
+    if (options.club) this.club = options.club;
+    this._syncSize();
+    this.guides = createDefaultGuides(angle, joints, {
+      aspect: this._getAspect(),
+      club: this.club,
+    });
     this.render();
   }
 
@@ -151,14 +274,23 @@ export class OverlayCanvas {
     if (guides) {
       this.guides = structuredClone(guides);
     } else {
-      this.guides = createDefaultGuides(this.angle, this.pose?.addressJoints || this.pose?.joints);
+      this._syncSize();
+      this.guides = createDefaultGuides(this.angle, this.pose?.addressJoints || this.pose?.joints, {
+        aspect: this._getAspect(),
+        club: this.club,
+      });
     }
     this.render();
   }
 
   autoFitGuidesToPose() {
-    const joints = this.pose?.addressJoints || this.pose?.joints;
-    this.guides = createDefaultGuides(this.angle, joints);
+    this._syncSize();
+    // Prefer currently displayed frame pose so user can scrub to exact address frame and tap Auto-Fit
+    const joints = this.pose?.joints || this.pose?.addressJoints;
+    this.guides = createDefaultGuides(this.angle, joints, {
+      aspect: this._getAspect(),
+      club: this.club,
+    });
     this.render();
     return structuredClone(this.guides);
   }
@@ -422,7 +554,34 @@ export class OverlayCanvas {
       this.drawings[hit.index].a = { x: hit.orig.a.x + dx, y: hit.orig.a.y + dy };
       this.drawings[hit.index].b = { x: hit.orig.b.x + dx, y: hit.orig.b.y + dy };
     } else if (hit.kind === 'guide-pt') {
+      const prevGuide = structuredClone(this.guides[hit.gKey]);
       this.guides[hit.gKey][hit.prop] = pt;
+      // Keep elbowPlane strictly parallel when user adjusts shaftPlane
+      if (hit.gKey === 'shaftPlane' && this.guides.elbowPlane?.a && this.guides.elbowPlane?.b) {
+        const sp = this.guides.shaftPlane;
+        const ep = this.guides.elbowPlane;
+        const oldDx = prevGuide.b.x - prevGuide.a.x;
+        const oldDy = prevGuide.b.y - prevGuide.a.y;
+        const oldLen = Math.hypot(oldDx * aspect, oldDy);
+        const newDx = sp.b.x - sp.a.x;
+        const newDy = sp.b.y - sp.a.y;
+        const newLen = Math.hypot(newDx * aspect, newDy);
+        if (oldLen > 0.02 && newLen > 0.02) {
+          // Preserve signed perpendicular distance (in pixel space) of elbowPlane midpoint from shaftPlane
+          const eMid = { x: (ep.a.x + ep.b.x) * 0.5, y: (ep.a.y + ep.b.y) * 0.5 };
+          const oldNx = -oldDy / oldLen;
+          const oldNy = (oldDx * aspect) / oldLen;
+          const perpDist = (eMid.x - prevGuide.a.x) * aspect * oldNx + (eMid.y - prevGuide.a.y) * oldNy;
+          const newNx = -newDy / newLen;
+          const newNy = (newDx * aspect) / newLen;
+          const shiftX = (newNx * perpDist) / aspect;
+          const shiftY = newNy * perpDist;
+          this.guides.elbowPlane = {
+            a: { x: sp.a.x + shiftX, y: sp.a.y + shiftY },
+            b: { x: sp.b.x + shiftX, y: sp.b.y + shiftY },
+          };
+        }
+      }
     } else if (hit.kind === 'guide-circle') {
       this.guides[hit.gKey].cx = pt.x;
       this.guides[hit.gKey].cy = pt.y;
@@ -445,7 +604,13 @@ export class OverlayCanvas {
         }
       }
       this.activeInteraction = null;
-      this._notifyChange();
+      if (hit.kind === 'guide-pt' || hit.kind === 'guide-circle') {
+        if (this.onGuidesChange) {
+          this.onGuidesChange(structuredClone(this.guides));
+        }
+      } else {
+        this._notifyChange();
+      }
     }
     this.touchReticle = null;
     this.render();

@@ -155,6 +155,13 @@ export function mountAnalyzeView(container, callbacks) {
         await updateSwing(swing.id, { drawings });
       }
     },
+    onGuidesChange: async (guides) => {
+      const swing = getActiveSwing();
+      if (swing) {
+        swing.guides = guides;
+        await updateSwing(swing.id, { guides });
+      }
+    },
     onJointCalibrated: (key, pt) => {
       if (manualPoseJoints) manualPoseJoints[key] = pt;
       if (activePoseTrack?.frames?.length) {
@@ -279,7 +286,7 @@ export function mountAnalyzeView(container, callbacks) {
     renderGuideChips();
 
     if (loadedSwingId === swing.id && adapter) {
-      overlay.setAngle(swing.angle, overlay.pose?.addressJoints);
+      overlay.setAngle(swing.angle, overlay.pose?.addressJoints, { club: swing.club });
       renderPhasePills();
       return;
     }
@@ -338,7 +345,7 @@ export function mountAnalyzeView(container, callbacks) {
         poseTrackRequested = true;
         if (activePoseTrack?.frames?.length) {
           if (!swing.guides && activePoseTrack.addressJoints) {
-            overlay.setAngle(swing.angle, activePoseTrack.addressJoints);
+            overlay.setAngle(swing.angle, activePoseTrack.addressJoints, { club: swing.club });
           }
           syncPoseOverlay();
           return;
@@ -350,7 +357,7 @@ export function mountAnalyzeView(container, callbacks) {
           swing.poseTrack = track;
           await updateSwing(swing.id, { poseTrack: track });
           if (!swing.guides && track.addressJoints) {
-            overlay.setAngle(swing.angle, track.addressJoints);
+            overlay.setAngle(swing.angle, track.addressJoints, { club: swing.club });
           }
           syncPoseOverlay();
         } else {
@@ -358,7 +365,7 @@ export function mountAnalyzeView(container, callbacks) {
           if (myGen !== trackGen || loadedSwingId !== swing.id) return;
           if (det.joints) {
             manualPoseJoints = det.joints;
-            if (!swing.guides) overlay.setAngle(swing.angle, det.joints);
+            if (!swing.guides) overlay.setAngle(swing.angle, det.joints, { club: swing.club });
             syncPoseOverlay();
           }
         }
@@ -376,7 +383,9 @@ export function mountAnalyzeView(container, callbacks) {
     }
 
     adapter.setRate(getState().playbackRate);
-    overlay.setAngle(swing.angle, adapter.getPose()?.addressJoints);
+    overlay.setAngle(swing.angle, activePoseTrack?.addressJoints || adapter.getPose()?.addressJoints, {
+      club: swing.club,
+    });
     if (swing.guides) overlay.setGuides(swing.guides);
     overlay.loadDrawings(swing.drawings || []);
     overlay.setConfig(getState().overlayConfig);
@@ -567,7 +576,7 @@ export function mountAnalyzeView(container, callbacks) {
       swing.poseTrack = track;
       await updateSwing(swing.id, { poseTrack: track });
       if (!swing.guides && track.addressJoints) {
-        overlay.setAngle(swing.angle, track.addressJoints);
+        overlay.setAngle(swing.angle, track.addressJoints, { club: swing.club });
       }
       syncPoseOverlay();
       callbacks.showToast('動画全体のAI骨格トレースを更新しました');

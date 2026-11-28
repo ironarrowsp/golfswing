@@ -110,8 +110,8 @@ function mapMediaPipeLandmarks(lm, includeVis = false) {
     lAnkle: { x: lm[27].x, y: lm[27].y },
     rAnkle: { x: lm[28].x, y: lm[28].y },
     clubGrip,
-    clubHead: { x: clubGrip.x + 0.14, y: Math.min(0.88, clubGrip.y + 0.24) },
-    ball: { x: clubGrip.x + 0.14, y: 0.85 },
+    clubHead: null,
+    ball: null,
   };
 
   if (!includeVis) return joints;

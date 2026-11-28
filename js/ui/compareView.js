@@ -382,7 +382,7 @@ export function mountCompareView(container, callbacks) {
           swing.poseTrack = track;
           await updateSwing(swing.id, { poseTrack: track });
           if (!swing.guides && track.addressJoints) {
-            userOverlay.setAngle(swing.angle, track.addressJoints);
+            userOverlay.setAngle(swing.angle, track.addressJoints, { club: swing.club });
           }
           const p = userAdapter?.getPose();
           if (p) userOverlay.setPose(p);
@@ -403,7 +403,22 @@ export function mountCompareView(container, callbacks) {
 
     userAdapter.setRate(getState().playbackRate);
     const initialUserPose = userAdapter.getPose();
-    userOverlay.setAngle(swing.angle, userPoseTrack?.addressJoints || initialUserPose?.addressJoints);
+    userOverlay.setAngle(swing.angle, userPoseTrack?.addressJoints || initialUserPose?.addressJoints, {
+      club: swing.club,
+    });
+    if (isVideo) {
+      userVideo.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (!swing.guides) {
+            userOverlay.setAngle(swing.angle, userPoseTrack?.addressJoints || userAdapter?.getPose()?.addressJoints, {
+              club: swing.club,
+            });
+          }
+        },
+        { once: true },
+      );
+    }
     if (initialUserPose) userOverlay.setPose(initialUserPose);
     if (swing.guides) userOverlay.setGuides(swing.guides);
   }
@@ -492,7 +507,14 @@ export function mountCompareView(container, callbacks) {
         () => {
           const p = proAdapter?.getPose();
           if (p) proOverlay.setPose(p);
-          proOverlay.render();
+          const refAddr = proPoseTrack?.addressJoints
+            ? {
+                ...(refVideo?.addressJoints || {}),
+                ...proPoseTrack.addressJoints,
+                ball: refVideo?.addressJoints?.ball || proPoseTrack.addressJoints?.ball,
+              }
+            : refVideo?.addressJoints;
+          proOverlay.setAngle(compareAngle, refAddr || p?.addressJoints, { club: compareClub });
         },
         { once: true },
       );
@@ -518,7 +540,7 @@ export function mountCompareView(container, callbacks) {
           ball: refVideo?.addressJoints?.ball || proPoseTrack.addressJoints?.ball,
         }
       : customPoseTrack?.addressJoints || refVideo?.addressJoints;
-    proOverlay.setAngle(compareAngle, refAddress || initialPose?.addressJoints);
+    proOverlay.setAngle(compareAngle, refAddress || initialPose?.addressJoints, { club: compareClub });
     proOverlay.setPose(initialPose);
     renderProNotesCard();
   }
