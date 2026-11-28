@@ -90,10 +90,20 @@ class SwingLabServerAndAssetsTest(unittest.TestCase):
 
     def test_sw_shell_files_exist(self) -> None:
         sw_text = (ROOT_DIR / "sw.js").read_text(encoding="utf-8")
-        for asset in re.findall(r"'(/[^']+)'", sw_text):
-            if asset == "/" or asset.startswith("/api/"):
+        assets = re.findall(r"'(\./[^']*)'", sw_text)
+        self.assertGreaterEqual(len(assets), 20)
+        for asset in assets:
+            if asset == "./":
                 continue
-            self.assertTrue((ROOT_DIR / asset.lstrip("/")).is_file(), f"Missing SW shell asset: {asset}")
+            self.assertTrue((ROOT_DIR / asset[2:]).is_file(), f"Missing SW shell asset: {asset}")
+
+        manifest = json.loads((ROOT_DIR / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("start_url"), "./")
+        self.assertEqual(manifest.get("scope"), "./")
+        for icon in manifest.get("icons", []):
+            src = icon["src"]
+            self.assertTrue(src.startswith("./"), f"Manifest icon should be relative: {src}")
+            self.assertTrue((ROOT_DIR / src[2:]).is_file(), f"Missing manifest icon: {src}")
 
     def test_pro_reference_video_assets_exist(self) -> None:
         pro_js = (ROOT_DIR / "js/data/proSwings.js").read_text(encoding="utf-8")

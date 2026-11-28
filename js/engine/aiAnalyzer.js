@@ -358,9 +358,33 @@ export async function analyzeSwing({
     geminiDrillQueries: [],
   };
 
-  // Optional Gemini Multimodal API enrichment
+  const applyGeminiResult = (result) => {
+    if (!result || typeof result !== 'object') return false;
+    report.mode = 'gemini';
+    if (result.summary) report.summary = result.summary;
+    if (Array.isArray(result.improvements) && result.improvements.length > 0) {
+      report.issues = result.improvements.map((imp, idx) => ({
+        id: `gemini_${idx}`,
+        title: imp.title || 'AI改善ポイント',
+        priority: ['high', 'medium', 'low'].includes(imp.priority) ? imp.priority : 'medium',
+        phase: imp.phase || 'P6',
+        phaseTime: m.phaseTimes[String(imp.phase || 'P6').slice(0, 2)] ?? m.phaseTimes.P6,
+        evidence: issues[idx]?.evidence || 'マルチモーダル画像解析による診断',
+        cause: imp.cause || '',
+        advice: imp.advice || '',
+        drillIds: issues[idx]?.drillIds || ['over_the_top'],
+      }));
+    }
+    if (Array.isArray(result.drillQueries)) {
+      report.geminiDrillQueries = result.drillQueries;
+    }
+    return true;
+  };
+
+  // Optional Gemini Multimodal API enrichment:
+  // 1) Try local backend proxy (/api/analyze) when running on server.py
   try {
-    const resp = await fetch('/api/analyze', {
+    const resp = await fetch('./api/analyze', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -376,28 +400,83 @@ export async function analyzeSwing({
     if (resp.ok) {
       const data = await resp.json();
       if (data.mode === 'gemini' && data.result) {
-        report.mode = 'gemini';
-        if (data.result.summary) report.summary = data.result.summary;
-        if (Array.isArray(data.result.improvements) && data.result.improvements.length > 0) {
-          report.issues = data.result.improvements.map((imp, idx) => ({
-            id: `gemini_${idx}`,
-            title: imp.title || 'AI改善ポイント',
-            priority: ['high', 'medium', 'low'].includes(imp.priority) ? imp.priority : 'medium',
-            phase: imp.phase || 'P6',
-            phaseTime: m.phaseTimes[String(imp.phase || 'P6').slice(0, 2)] ?? m.phaseTimes.P6,
-            evidence: issues[idx]?.evidence || 'マルチモーダル画像解析による診断',
-            cause: imp.cause || '',
-            advice: imp.advice || '',
-            drillIds: issues[idx]?.drillIds || ['over_the_top'],
-          }));
-        }
-        if (Array.isArray(data.result.drillQueries)) {
-          report.geminiDrillQueries = data.result.drillQueries;
-        }
+        applyGeminiResult(data.result);
       }
     }
   } catch {
-    // Offline or server unavailable: keep local biomechanical report
+    // Static hosting (GitHub Pages) or offline
+  }
+
+  // 2) Fallback: Direct browser-to-Gemini API call for static hosting (no local PC needed)
+  if (report.mode !== 'gemini' && geminiConfig.geminiApiKey && navigator.onLine !== false) {
+    try {
+      const rawModel = String(geminiConfig.geminiModel || 'gemini-2.5-flash').trim();
+      const safeModel = /^[a-zA-Z0-9._-]+$/.test(rawModel) ? rawModel : 'gemini-2.5-flash';
+      const angleLabel = angle === 'dtl' ? '後方 (Down-the-Line)' : '正面 (Face-On)';
+      const prompt = [
+        'あなたはツアープロコーチ兼バイオメカニクス解析官です。',
+        `撮影アングル: ${angleLabel}`,
+        `比較基準プロ: ${pro.name}`,
+        `クラブ: ${clubLabel}`,
+        `計測データ: ${JSON.stringify(m)}`,
+        '',
+        '添付されたキーフレーム画像（アドレス〜フィニッシュ）と計測データを総合的に解析し、',
+        '必ず以下のJSON形式のみで日本語回答してください（Markdown記法や余計な前置きは不要）。',
+        '{',
+        '  "summary": "全体講評（2〜3文）",',
+        '  "improvements": [',
+        '    {',
+        '      "title": "改善点タイトル",',
+        '      "priority": "high | medium | low",',
+        '      "phase": "P1〜P9のいずれか",',
+        '      "cause": "原因のバイオメカニクス的説明",',
+        '      "advice": "今日からできる具体的な修正アドバイス"',
+        '    }',
+        '  ],',
+        '  "drillQueries": [',
+        '    {',
+        '      "title": "おすすめ練習動画タイトル案",',
+        '      "query": "YouTube検索用日本語キーワード",',
+        '      "reason": "この動画が効く理由"',
+        '    }',
+        '  ]',
+        '}',
+      ].join('\n');
+
+      const parts = [{ text: prompt }];
+      for (const frame of (keyframes || []).slice(0, 6)) {
+        if (frame && typeof frame.dataUrl === 'string' && frame.dataUrl.includes(',')) {
+          const [header, b64Data] = frame.dataUrl.split(',', 2);
+          const mimeMatch = header.match(/data:([^;]+);base64/);
+          const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+          if (frame.label) parts.push({ text: `[キーフレーム: ${frame.label}]` });
+          parts.push({ inline_data: { mime_type: mimeType, data: b64Data } });
+        }
+      }
+
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent?key=${encodeURIComponent(geminiConfig.geminiApiKey)}`;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: {
+            temperature: 0.35,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+      if (resp.ok) {
+        const payload = await resp.json();
+        const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const cleaned = text.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+        if (cleaned) {
+          applyGeminiResult(JSON.parse(cleaned));
+        }
+      }
+    } catch {
+      // Offline or API error: keep local biomechanical report
+    }
   }
 
   return report;

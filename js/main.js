@@ -304,6 +304,42 @@ async function bootstrap() {
 
   // Settings Modal
   const settingsModal = document.getElementById('modal-settings');
+  const offlineStatusBox = document.getElementById('settings-offline-status');
+  const precacheBtn = document.getElementById('btn-offline-precache');
+  const forceUpdateBtn = document.getElementById('btn-force-update');
+
+  const PRO_OFFLINE_VIDEOS = [
+    './assets/pro/rory_dtl_driver.mp4',
+    './assets/pro/rory_faceon_driver.mp4',
+    './assets/pro/rory_dtl_iron.mp4',
+    './assets/pro/rory_faceon_iron.mp4',
+  ];
+  const PRO_OFFLINE_POSES = [
+    './assets/pro/rory_dtl_driver_poses.json',
+    './assets/pro/rory_faceon_driver_poses.json',
+    './assets/pro/rory_dtl_iron_poses.json',
+    './assets/pro/rory_faceon_iron_poses.json',
+  ];
+
+  async function refreshOfflineStatus() {
+    if (!offlineStatusBox) return;
+    const netLabel = navigator.onLine ? 'オンライン' : 'オフライン';
+    if (!('caches' in window)) {
+      offlineStatusBox.textContent = `通信: ${netLabel} ／ キャッシュAPI非対応ブラウザ`;
+      return;
+    }
+    let cachedCount = 0;
+    for (const url of PRO_OFFLINE_VIDEOS) {
+      const hit = await caches.match(url);
+      if (hit) cachedCount += 1;
+    }
+    const readyLabel =
+      cachedCount === PRO_OFFLINE_VIDEOS.length
+        ? `準備完了（プロ動画 ${cachedCount}/${PRO_OFFLINE_VIDEOS.length}本キャッシュ済）`
+        : `未完了（プロ動画 ${cachedCount}/${PRO_OFFLINE_VIDEOS.length}本）— Wi-Fiで下の保存ボタンを押してください`;
+    offlineStatusBox.textContent = `通信: ${netLabel} ／ オフライン保存: ${readyLabel}`;
+  }
+
   async function openSettingsModal() {
     const s = loadSettings();
     document.getElementById('settings-gemini-key').value = s.geminiApiKey;
@@ -314,8 +350,63 @@ async function bootstrap() {
     infoBox.textContent = est
       ? `端末ストレージ使用量: ${formatBytes(est.usage || 0)} / 上限目安 ${formatBytes(est.quota || 0)}（保存動画数: ${getState().swings.length}本）`
       : `保存動画数: ${getState().swings.length}本`;
+    await refreshOfflineStatus();
     settingsModal.showModal();
   }
+
+  precacheBtn?.addEventListener('click', async () => {
+    if (!('caches' in window)) {
+      showToast('このブラウザはオフラインキャッシュに対応していません');
+      return;
+    }
+    precacheBtn.disabled = true;
+    const origLabel = precacheBtn.textContent;
+    try {
+      const keys = await caches.keys();
+      const targetKey = keys.find((k) => k.startsWith('golfswing-')) || 'golfswing-offline';
+      const cache = await caches.open(targetKey);
+      const allAssets = [...PRO_OFFLINE_VIDEOS, ...PRO_OFFLINE_POSES];
+      let done = 0;
+      for (const url of allAssets) {
+        done += 1;
+        precacheBtn.textContent = `保存中 (${done}/${allAssets.length})...`;
+        const hit = await cache.match(url);
+        if (!hit) {
+          const resp = await fetch(url, { cache: 'reload' });
+          if (resp.ok) {
+            await cache.put(url, resp.clone());
+          }
+        }
+      }
+      await refreshOfflineStatus();
+      showToast('練習場・ラウンド用のオフライン保存が完了しました（プロ動画4/4本）');
+    } catch {
+      showToast('オフライン保存に失敗しました。通信環境を確認してください');
+    } finally {
+      precacheBtn.disabled = false;
+      precacheBtn.textContent = origLabel;
+    }
+  });
+
+  forceUpdateBtn?.addEventListener('click', async () => {
+    forceUpdateBtn.disabled = true;
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        }
+      }
+      showToast('最新版を読み込みます...');
+      setTimeout(() => window.location.reload(), 300);
+    } catch {
+      forceUpdateBtn.disabled = false;
+      showToast('更新確認に失敗しました（オフラインの可能性があります）');
+    }
+  });
 
   document.getElementById('form-settings').addEventListener('submit', (e) => {
     e.preventDefault();
