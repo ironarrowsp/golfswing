@@ -8,7 +8,7 @@ import {
 
 export const GUIDE_LABELS = {
   shaftPlane: 'シャフトライン',
-  elbowPlane: 'エルボーライン',
+  elbowPlane: '肩・首ライン',
   buttLine: 'お尻の壁',
   spineGuide: '前傾基準線',
   headBox: '頭ボックス',
@@ -125,38 +125,53 @@ export function createDefaultGuides(angle = 'dtl', joints = null, options = {}) 
     y: ball.y + dir.y * tShaftTop,
   };
 
-  // Elbow plane: strictly parallel to shaftPlane, passing through trail elbow at address
-  const trailElbow = facing >= 0 ? joints?.rElbow || joints?.lElbow : joints?.lElbow || joints?.rElbow;
-  let elbowAnchor;
-  if (trailElbow) {
-    elbowAnchor = { x: trailElbow.x, y: trailElbow.y };
+  // Parallel upper plane (shoulder/neck plane): strictly parallel to shaftPlane, passing near shoulder & neck base at address
+  const trailShoulder = facing >= 0 ? joints?.rShoulder || joints?.lShoulder : joints?.lShoulder || joints?.rShoulder;
+  let upperAnchor;
+  if (trailShoulder && joints?.neck && joints?.head) {
+    upperAnchor = {
+      x: trailShoulder.x * 0.5 + joints.neck.x * 0.35 + joints.head.x * 0.15,
+      y: trailShoulder.y * 0.5 + joints.neck.y * 0.35 + joints.head.y * 0.15,
+    };
+  } else if (trailShoulder && joints?.neck) {
+    upperAnchor = {
+      x: trailShoulder.x * 0.55 + joints.neck.x * 0.45,
+      y: trailShoulder.y * 0.55 + joints.neck.y * 0.45,
+    };
+  } else if (joints?.neck && joints?.head) {
+    upperAnchor = {
+      x: joints.neck.x * 0.8 + joints.head.x * 0.2,
+      y: joints.neck.y * 0.8 + joints.head.y * 0.2,
+    };
+  } else if (trailShoulder) {
+    upperAnchor = { x: trailShoulder.x, y: trailShoulder.y };
   } else {
-    elbowAnchor = { x: grip.x - facing * bodyH * 0.05, y: grip.y - bodyH * 0.16 };
+    upperAnchor = { x: neck.x, y: neck.y };
   }
 
-  // Ensure elbow plane sits clearly above shaft plane (perpendicular offset in pixel space)
-  const cross = (elbowAnchor.x - ball.x) * dir.y - (elbowAnchor.y - ball.y) * dir.x;
+  // Ensure upper plane sits clearly above shaft plane (perpendicular offset in pixel space)
+  const cross = (upperAnchor.x - ball.x) * dir.y - (upperAnchor.y - ball.y) * dir.x;
   const signedAbove = facing >= 0 ? cross : -cross;
   if (signedAbove < 0.004) {
-    elbowAnchor = { x: grip.x, y: grip.y - bodyH * 0.16 };
+    upperAnchor = { x: neck.x, y: clamp(neck.y - bodyH * 0.04, 0.08, 0.7) };
   }
 
-  // Intersect the parallel ray through elbowAnchor with the same bottom y (= ball.y) & upper box
-  const elbowClip = clipRayToBox(elbowAnchor, dir, 0.04, 0.96, topYLimit, Math.min(0.97, ball.y));
+  // Intersect the parallel ray through upperAnchor with the same bottom y (= ball.y) & upper box
+  const upperClip = clipRayToBox(upperAnchor, dir, 0.04, 0.96, topYLimit, Math.min(0.97, ball.y));
   let elbowBase;
   let elbowTop;
-  if (elbowClip && elbowClip.tMax > elbowClip.tMin + 0.2) {
+  if (upperClip && upperClip.tMax > upperClip.tMin + 0.2) {
     elbowBase = {
-      x: elbowAnchor.x + dir.x * elbowClip.tMin,
-      y: elbowAnchor.y + dir.y * elbowClip.tMin,
+      x: upperAnchor.x + dir.x * upperClip.tMin,
+      y: upperAnchor.y + dir.y * upperClip.tMin,
     };
     elbowTop = {
-      x: elbowAnchor.x + dir.x * elbowClip.tMax,
-      y: elbowAnchor.y + dir.y * elbowClip.tMax,
+      x: upperAnchor.x + dir.x * upperClip.tMax,
+      y: upperAnchor.y + dir.y * upperClip.tMax,
     };
   } else {
-    const sy = elbowAnchor.y - grip.y;
-    const sx = elbowAnchor.x - grip.x;
+    const sy = upperAnchor.y - grip.y;
+    const sx = upperAnchor.x - grip.x;
     elbowBase = { x: clamp(ball.x + sx, 0.04, 0.96), y: clamp(ball.y + sy, 0.06, 0.96) };
     elbowTop = { x: clamp(shaftTop.x + sx, 0.04, 0.96), y: clamp(shaftTop.y + sy, 0.06, 0.96) };
   }
@@ -722,7 +737,7 @@ export class OverlayCanvas {
     const showLabels = this.overlayConfig.showLabels !== false;
     const styleMap = {
       shaftPlane: { color: '#a3e635', dash: [6, 5], label: 'シャフト' },
-      elbowPlane: { color: '#38bdf8', dash: [5, 5], label: 'エルボー' },
+      elbowPlane: { color: '#38bdf8', dash: [5, 5], label: '肩・首' },
       buttLine: { color: '#fb923c', dash: [5, 4], label: 'お尻の壁' },
       spineGuide: { color: '#f43f5e', dash: [4, 4], label: '前傾基準' },
       headBox: { color: '#38bdf8', dash: [4, 4], label: '頭枠' },
