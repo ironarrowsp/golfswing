@@ -848,6 +848,40 @@ function deriveIronProfile(baseProfile) {
 }
 
 SWING_PROFILES.rory_dtl_iron = deriveIronProfile(SWING_PROFILES.rory_dtl);
+SWING_PROFILES.rory_dtl_iron.referenceVideo = {
+  url: './assets/pro/rory_dtl_iron.mp4',
+  label: 'R.マキロイ 実写動画 (7I 後方)',
+  sourceUrl: 'https://www.youtube.com/watch?v=P7Hn0cL05AM',
+  sourceRange: '0:00-0:02',
+  fps: 50,
+  duration: 2.0,
+  defaultAnchorTime: 0.32,
+  phases: {
+    P1: 0.0,
+    P2: 0.32,
+    P3: 0.56,
+    P4: 0.88,
+    P5: 1.04,
+    P6: 1.12,
+    P7: 1.18,
+    P8: 1.36,
+    P9: 1.9,
+  },
+  addressJoints: {
+    head: { x: 0.53, y: 0.36 },
+    neck: { x: 0.48, y: 0.40 },
+    pelvis: { x: 0.32, y: 0.61 },
+    clubGrip: { x: 0.50, y: 0.67 },
+    ball: { x: 0.72, y: 0.93 },
+  },
+  poseTransform: {
+    flipX: false,
+    anchorSrc: { x: 0.34, y: 0.85 },
+    anchorDst: { x: 0.38, y: 0.93 },
+    scaleX: 1.25,
+    scaleY: 0.97,
+  },
+};
 SWING_PROFILES.rory_faceon_iron = deriveIronProfile(SWING_PROFILES.rory_faceon);
 SWING_PROFILES.nelly_dtl_iron = deriveIronProfile(SWING_PROFILES.nelly_dtl);
 SWING_PROFILES.nelly_faceon_iron = deriveIronProfile(SWING_PROFILES.nelly_faceon);

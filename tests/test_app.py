@@ -33,6 +33,7 @@ class SwingLabServerAndAssetsTest(unittest.TestCase):
             ("/assets/icon.svg", "image/svg+xml"),
             ("/assets/pro/rory_dtl_driver.mp4", "video/mp4"),
             ("/assets/pro/rory_faceon_driver.mp4", "video/mp4"),
+            ("/assets/pro/rory_dtl_iron.mp4", "video/mp4"),
             ("/css/tokens.css", "text/css"),
             ("/js/main.js", "application/javascript"),
         ]
