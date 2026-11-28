@@ -34,6 +34,7 @@ export function createMediaAdapter(options) {
   let lastTs = null;
   let objectUrl = null;
   let renderer = null;
+  let pendingSeekTime = null;
   const listeners = new Set();
   if (onTimeUpdate) listeners.add(onTimeUpdate);
 
@@ -57,7 +58,18 @@ export function createMediaAdapter(options) {
       videoEl.src = objectUrl;
     } else if (src) {
       videoEl.src = src;
+      videoEl.load();
     }
+    videoEl.onseeked = () => {
+      if (destroyed) return;
+      if (pendingSeekTime != null) {
+        const next = pendingSeekTime;
+        pendingSeekTime = null;
+        if (Math.abs((videoEl.currentTime || 0) - next) > 0.004) {
+          videoEl.currentTime = next;
+        }
+      }
+    };
     videoEl.onloadedmetadata = () => {
       if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
         duration = videoEl.duration;
@@ -175,7 +187,12 @@ export function createMediaAdapter(options) {
       emitTime(next);
     } else if (type === 'video' && videoEl) {
       if (Math.abs((videoEl.currentTime || 0) - next) > 0.002) {
-        videoEl.currentTime = next;
+        if (videoEl.seeking) {
+          pendingSeekTime = next;
+        } else {
+          pendingSeekTime = null;
+          videoEl.currentTime = next;
+        }
       }
       emitTime(next);
     }

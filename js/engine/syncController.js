@@ -133,7 +133,15 @@ export class SyncController {
     this.isSyncing = true;
     try {
       const targetProTime = this.mapUserToProTime(uTime);
-      this.proAdapter.seek(targetProTime);
+      // When pro video is actively playing natively (mobile-safe), only correct large drift or loop wrap
+      if (this.proAdapter.type === 'video' && this.proAdapter.isPlaying() && this.userAdapter?.isPlaying()) {
+        const diff = Math.abs((this.proAdapter.getTime() || 0) - targetProTime);
+        if (diff > 0.08) {
+          this.proAdapter.seek(targetProTime);
+        }
+      } else {
+        this.proAdapter.seek(targetProTime);
+      }
     } finally {
       this.isSyncing = false;
     }
@@ -274,18 +282,27 @@ export class SyncController {
       }
 
       this.lastLockedLoopStart = uStart;
+      const pEnd = this.mapUserToProTime(uEnd);
       this.lockedLoop = {
         userStart: uStart,
         userEnd: uEnd,
         proStart: pStart,
-        proEnd: this.mapUserToProTime(uEnd),
+        proEnd: pEnd,
       };
       this.userAdapter.setLoop(true, uStart, uEnd);
-      this.proAdapter?.setLoop(true, null, null);
-      this.syncProToUserTime(uStart);
-      this.userAdapter.play();
-      // Pro follows userAdapter via subscribeTime for exact lock without drift
-      this.proAdapter?.pause();
+      if (this.proAdapter?.type === 'video' && this.syncMode === 'offset') {
+        // Play pro video natively so mobile hardware decoders run smoothly instead of freezing on 60fps seek()
+        this.proAdapter.setLoop(true, pStart, pEnd);
+        this.proAdapter.seek(pStart);
+        this.userAdapter.play();
+        this.proAdapter.play();
+      } else {
+        this.proAdapter?.setLoop(true, null, null);
+        this.syncProToUserTime(uStart);
+        this.userAdapter.play();
+        // Kinematic pro follows userAdapter via subscribeTime for exact lock without drift
+        this.proAdapter?.pause();
+      }
     } else {
       this.clearLockedLoop();
       this.userAdapter.play();
