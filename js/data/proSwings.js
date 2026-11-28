@@ -883,6 +883,39 @@ SWING_PROFILES.rory_dtl_iron.referenceVideo = {
   },
 };
 SWING_PROFILES.rory_faceon_iron = deriveIronProfile(SWING_PROFILES.rory_faceon);
+SWING_PROFILES.rory_faceon_iron.referenceVideo = {
+  url: './assets/pro/rory_faceon_iron.mp4',
+  label: 'R.マキロイ 実写動画 (7I 正面)',
+  sourceUrl: 'https://www.youtube.com/shorts/TXmpstH2du0',
+  sourceRange: '0:01-0:03',
+  fps: 30,
+  duration: 1.8,
+  defaultAnchorTime: 0.43,
+  phases: {
+    P1: 0.0,
+    P2: 0.43,
+    P3: 0.57,
+    P4: 0.77,
+    P5: 0.9,
+    P6: 0.97,
+    P7: 1.0,
+    P8: 1.1,
+    P9: 1.53,
+  },
+  addressJoints: {
+    head: { x: 0.51, y: 0.32 },
+    lHip: { x: 0.44, y: 0.57 },
+    rHip: { x: 0.59, y: 0.57 },
+    ball: { x: 0.54, y: 0.95 },
+  },
+  poseTransform: {
+    flipX: true,
+    anchorSrc: { x: 0.505, y: 0.85 },
+    anchorDst: { x: 0.51, y: 0.9 },
+    scaleX: 1.05,
+    scaleY: 0.96,
+  },
+};
 SWING_PROFILES.nelly_dtl_iron = deriveIronProfile(SWING_PROFILES.nelly_dtl);
 SWING_PROFILES.nelly_faceon_iron = deriveIronProfile(SWING_PROFILES.nelly_faceon);
 SWING_PROFILES.demo_amateur_dtl_iron = deriveIronProfile(SWING_PROFILES.demo_amateur_dtl);
