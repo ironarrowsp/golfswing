@@ -15,6 +15,7 @@ export function mountCompareView(container, callbacks) {
   let proOverlay = null;
   let loadedUserId = null;
   let loadedProSlot = null;
+  let activeProRefVideo = null;
   const sync = new SyncController();
 
   container.innerHTML = `
@@ -261,6 +262,11 @@ export function mountCompareView(container, callbacks) {
       <div class="helper-text">
         基準値 (${escapeHtml(clubName)}): アドレス前傾 ${prof.benchmarks.spineAddressDeg}° / 前傾変化 ${prof.benchmarks.spineChangeDeg}° / 頭上下ブレ ${prof.benchmarks.headVerticalCm}cm / テンポ ${prof.benchmarks.tempoRatio}:1
       </div>
+      ${
+        prof.referenceVideo?.url
+          ? `<div class="helper-text" style="color:var(--info);">📹 参考実写動画搭載済み（${escapeHtml(prof.referenceVideo.sourceRange || '')} / ${prof.referenceVideo.fps || 50}fps ワンショット）</div>`
+          : ''
+      }
     `;
   }
 
@@ -352,20 +358,26 @@ export function mountCompareView(container, callbacks) {
 
     const custom = await getCustomProVideo(slotKey);
     const hasCustom = Boolean(custom?.blob);
-    resetProBtn.hidden = !hasCustom;
-    proVideo.hidden = !hasCustom;
-    proCanvas.hidden = hasCustom;
-
     const proMeta = PRO_CATALOG[compareProId] || PRO_CATALOG.rory;
     const proProf = getProProfile(compareProId, compareAngle, compareClub);
+    const refVideo = !hasCustom && proProf.referenceVideo?.url ? proProf.referenceVideo : null;
+    const isVideoPro = hasCustom || Boolean(refVideo);
+    activeProRefVideo = refVideo;
+
+    resetProBtn.hidden = !hasCustom;
+    proVideo.hidden = !isVideoPro;
+    proCanvas.hidden = isVideoPro;
+
     const clubShort = compareClub === 'iron' ? '7I' : '1W';
+    const proFps = refVideo?.fps || 60;
+    const proDefaultDur = refVideo?.duration || proProf.duration || 2.3;
     container.querySelector('#cmp-pro-label').textContent = `${proMeta.name} (${clubShort})`;
     container.querySelector('#cmp-deck-pro-name').textContent = `${proMeta.name} (${clubShort})`;
 
     const onProTime = (t, dur) => {
-      proScrubber.max = String(dur || proProf.duration || 2.3);
+      proScrubber.max = String(dur || proDefaultDur);
       proScrubber.value = String(t);
-      container.querySelector('#cmp-pro-time').textContent = formatTimecode(t, 60);
+      container.querySelector('#cmp-pro-time').textContent = formatTimecode(t, proFps);
       container.querySelector('#cmp-deck-pro-time').textContent = `${t.toFixed(2)}s`;
       syncPlayButtons();
       const pose = proAdapter?.getPose();
@@ -381,6 +393,18 @@ export function mountCompareView(container, callbacks) {
         onTimeUpdate: onProTime,
         onEnded: syncPlayButtons,
       });
+      proVideo.addEventListener('loadedmetadata', () => proOverlay.render(), { once: true });
+    } else if (refVideo) {
+      proAdapter = createMediaAdapter({
+        type: 'video',
+        videoEl: proVideo,
+        src: refVideo.url,
+        duration: refVideo.duration,
+        fps: proFps,
+        onTimeUpdate: onProTime,
+        onEnded: syncPlayButtons,
+      });
+      proVideo.addEventListener('loadedmetadata', () => proOverlay.render(), { once: true });
     } else {
       proAdapter = createMediaAdapter({
         type: 'kinematic',
@@ -395,7 +419,7 @@ export function mountCompareView(container, callbacks) {
     }
 
     proAdapter.setRate(getState().playbackRate);
-    proOverlay.setAngle(compareAngle, proAdapter.getPose()?.addressJoints);
+    proOverlay.setAngle(compareAngle, refVideo?.addressJoints || proAdapter.getPose()?.addressJoints);
     renderProNotesCard();
   }
 
@@ -406,15 +430,17 @@ export function mountCompareView(container, callbacks) {
 
     const { compareProId, compareAngle, compareClub } = getState();
     const proProf = getProProfile(compareProId, compareAngle, compareClub);
+    const proPhases = activeProRefVideo?.phases || proProf.phases;
+    const proDefaultAnchor = activeProRefVideo?.defaultAnchorTime ?? proProf.defaultAnchorTime;
     const userProf = active?.kinematicProfileId ? SWING_PROFILES[active.kinematicProfileId] : null;
 
     sync.attach(userAdapter, proAdapter, {
       userAnchor: resetAnchors ? (active?.anchorTime ?? userProf?.defaultAnchorTime ?? 0.45) : sync.userAnchor,
-      proAnchor: resetAnchors ? proProf.defaultAnchorTime : sync.proAnchor,
+      proAnchor: resetAnchors ? proDefaultAnchor : sync.proAnchor,
       userMarkers: userProf
         ? { p2: userProf.phases.P2, p4: userProf.phases.P4, p7: userProf.phases.P7 }
         : { p2: 0.45, p4: 1.05, p7: 1.38 },
-      proMarkers: { p2: proProf.phases.P2, p4: proProf.phases.P4, p7: proProf.phases.P7 },
+      proMarkers: { p2: proPhases.P2, p4: proPhases.P4, p7: proPhases.P7 },
     });
     applyLayout();
     applyOverlayState();
@@ -578,10 +604,11 @@ export function mountCompareView(container, callbacks) {
 
   resetProBtn.addEventListener('click', async () => {
     const { compareProId, compareAngle, compareClub } = getState();
+    const proProf = getProProfile(compareProId, compareAngle, compareClub);
     await deleteCustomProVideo(`${compareProId}_${compareAngle}_${compareClub}`);
     loadedProSlot = null;
     await refreshBoth(true);
-    callbacks.showToast('内蔵プロモデルに戻しました');
+    callbacks.showToast(proProf.referenceVideo?.url ? '内蔵プロ参考動画に戻しました' : '内蔵プロモデルに戻しました');
   });
 
   lockBtn.addEventListener('click', () => {
@@ -658,7 +685,8 @@ export function mountCompareView(container, callbacks) {
     if (snapBtn) {
       const { compareProId, compareAngle, compareClub } = getState();
       const prof = getProProfile(compareProId, compareAngle, compareClub);
-      const t = prof.phases[snapBtn.dataset.snapPhase] ?? 0;
+      const phases = activeProRefVideo?.phases || prof.phases;
+      const t = phases[snapBtn.dataset.snapPhase] ?? 0;
       sync.snapProAnchorToTime(t);
       callbacks.showToast(`プロ基準点を ${snapBtn.dataset.snapPhase} に合わせました`);
     }

@@ -1,9 +1,10 @@
-const CACHE_NAME = 'golfswing-v7';
+const CACHE_NAME = 'golfswing-v8';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/manifest.json',
   '/assets/icon.svg',
+  '/assets/pro/rory_dtl_driver.mp4',
   '/css/tokens.css',
   '/css/layout.css',
   '/css/components.css',
@@ -51,6 +52,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  if (request.headers.has('range')) return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;

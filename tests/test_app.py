@@ -31,6 +31,7 @@ class SwingLabServerAndAssetsTest(unittest.TestCase):
             ("/manifest.json", "application/json"),
             ("/sw.js", "application/javascript"),
             ("/assets/icon.svg", "image/svg+xml"),
+            ("/assets/pro/rory_dtl_driver.mp4", "video/mp4"),
             ("/css/tokens.css", "text/css"),
             ("/js/main.js", "application/javascript"),
         ]
@@ -86,6 +87,15 @@ class SwingLabServerAndAssetsTest(unittest.TestCase):
             if asset == "/" or asset.startswith("/api/"):
                 continue
             self.assertTrue((ROOT_DIR / asset.lstrip("/")).is_file(), f"Missing SW shell asset: {asset}")
+
+    def test_pro_reference_video_assets_exist(self) -> None:
+        pro_js = (ROOT_DIR / "js/data/proSwings.js").read_text(encoding="utf-8")
+        video_refs = re.findall(r"url:\s*'\./([^']+\.mp4)'", pro_js)
+        self.assertGreaterEqual(len(video_refs), 1)
+        for rel in video_refs:
+            video_path = ROOT_DIR / rel
+            self.assertTrue(video_path.is_file(), f"Missing pro reference video: {rel}")
+            self.assertGreater(video_path.stat().st_size, 10_000, f"Pro reference video too small: {rel}")
 
     def test_geometry_aspect_correction_present(self) -> None:
         geom = (ROOT_DIR / "js/utils/geometry.js").read_text(encoding="utf-8")

@@ -12,6 +12,8 @@ export function createMediaAdapter(options) {
     canvasEl = null,
     profileId = 'rory_dtl',
     blob = null,
+    src = null,
+    duration: initialDuration = null,
     fps = 60,
     transparentBg = false,
     opacity = 1,
@@ -26,7 +28,7 @@ export function createMediaAdapter(options) {
   let loopStart = null;
   let loopEnd = null;
   let currentTime = 0;
-  let duration = 2.3;
+  let duration = Number(initialDuration) > 0 ? Number(initialDuration) : 2.3;
   let rafId = null;
   let lastTs = null;
   let objectUrl = null;
@@ -52,12 +54,18 @@ export function createMediaAdapter(options) {
     if (blob) {
       objectUrl = URL.createObjectURL(blob);
       videoEl.src = objectUrl;
+    } else if (src) {
+      videoEl.src = src;
     }
     videoEl.onloadedmetadata = () => {
       if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
         duration = videoEl.duration;
       }
-      emitTime(videoEl.currentTime || 0);
+      const target = clamp(currentTime, 0, duration);
+      if (Math.abs((videoEl.currentTime || 0) - target) > 0.002) {
+        videoEl.currentTime = target;
+      }
+      emitTime(target);
     };
     videoEl.onended = () => {
       if (loopEnabled) {
