@@ -1,4 +1,4 @@
-const CACHE_NAME = 'golfswing-v10';
+const CACHE_NAME = 'golfswing-v11';
 const APP_SHELL = [
   '/',
   '/index.html',

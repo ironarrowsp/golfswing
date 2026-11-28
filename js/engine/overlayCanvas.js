@@ -451,24 +451,24 @@ export class OverlayCanvas {
     this.render();
   }
 
-  _drawPillLabel(ctx, x, y, text, color, bg = 'rgba(9, 14, 19, 0.76)', placedBoxes = null) {
+  _drawPillLabel(ctx, x, y, text, color, bg = 'rgba(9, 14, 19, 0.62)', placedBoxes = null) {
     ctx.save();
     const isSmall = this.compact || this.cssWidth < 260;
-    const fontSize = isSmall ? 9.5 : 10.5;
+    const fontSize = isSmall ? 8 : 9;
     ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
-    const padX = isSmall ? 4.5 : 5.5;
+    const padX = isSmall ? 3 : 4;
     const metrics = ctx.measureText(text);
     const w = metrics.width + padX * 2;
-    const h = isSmall ? 15 : 17;
-    let rx = clamp(x - w / 2, 4, this.cssWidth - w - 4);
-    let ry = clamp(y - h / 2, 32, this.cssHeight - h - 4);
+    const h = isSmall ? 12 : 13.5;
+    let rx = clamp(x - w / 2, 3, this.cssWidth - w - 3);
+    let ry = clamp(y - h / 2, 28, this.cssHeight - h - 3);
 
     if (placedBoxes) {
       const overlaps = (bx, by) =>
-        placedBoxes.some((b) => bx < b.x + b.w + 3 && bx + w + 3 > b.x && by < b.y + b.h + 2 && by + h + 2 > b.y);
+        placedBoxes.some((b) => bx < b.x + b.w + 2 && bx + w + 2 > b.x && by < b.y + b.h + 2 && by + h + 2 > b.y);
       let tries = 0;
       while (overlaps(rx, ry) && tries < 6) {
-        ry = clamp(ry + (tries % 2 === 0 ? -(h + 3) : (h + 3) * Math.ceil((tries + 1) / 2)), 32, this.cssHeight - h - 4);
+        ry = clamp(ry + (tries % 2 === 0 ? -(h + 2) : (h + 2) * Math.ceil((tries + 1) / 2)), 28, this.cssHeight - h - 3);
         tries += 1;
       }
       placedBoxes.push({ x: rx, y: ry, w, h });
@@ -476,7 +476,7 @@ export class OverlayCanvas {
 
     ctx.fillStyle = bg;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
     ctx.roundRect(rx, ry, w, h, h / 2);
     ctx.fill();
@@ -484,58 +484,6 @@ export class OverlayCanvas {
     ctx.fillStyle = color;
     ctx.textBaseline = 'middle';
     ctx.fillText(text, rx + padX, ry + h / 2 + 0.5);
-    ctx.restore();
-  }
-
-  _renderTelemetryBar(ctx, items) {
-    if (this.overlayConfig.showLabels === false || !items || items.length === 0) return;
-    ctx.save();
-    const isSmall = this.compact || this.cssWidth < 260;
-    const fontSize = isSmall ? 9.5 : 10.5;
-    const padX = isSmall ? 4.5 : 6;
-    const chipH = isSmall ? 15 : 17;
-    const gap = 4;
-    const marginX = 6;
-    const marginBottom = 6;
-    const maxW = Math.max(40, this.cssWidth - marginX * 2);
-
-    ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
-
-    // Measure & wrap into rows (drawn upward from bottom edge so body stays clear)
-    const rows = [[]];
-    let rowW = 0;
-    for (const item of items) {
-      const text = isSmall && item.short ? item.short : item.text;
-      const w = Math.ceil(ctx.measureText(text).width + padX * 2);
-      if (rows[rows.length - 1].length > 0 && rowW + gap + w > maxW) {
-        rows.push([]);
-        rowW = 0;
-      }
-      rows[rows.length - 1].push({ text, color: item.color, w });
-      rowW += (rowW > 0 ? gap : 0) + w;
-    }
-
-    const totalH = rows.length * chipH + (rows.length - 1) * gap;
-    let curY = this.cssHeight - marginBottom - totalH;
-
-    for (const row of rows) {
-      let curX = marginX;
-      for (const chip of row) {
-        ctx.fillStyle = 'rgba(9, 14, 19, 0.72)';
-        ctx.strokeStyle = chip.color;
-        ctx.lineWidth = 0.9;
-        ctx.beginPath();
-        ctx.roundRect(curX, curY, chip.w, chipH, chipH / 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = chip.color;
-        ctx.textBaseline = 'middle';
-        ctx.fillText(chip.text, curX + padX, curY + chipH / 2 + 0.5);
-        curX += chip.w + gap;
-      }
-      curY += chipH + gap;
-    }
     ctx.restore();
   }
 
@@ -549,24 +497,20 @@ export class OverlayCanvas {
     ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
 
     const aspect = this._getAspect();
-    const telemetry = [];
     const placedBoxes = [];
 
     // Layer 1: One-Touch Reference Guides
     if (this.overlayConfig.guidesEnabled) {
-      this._renderGuides(ctx, aspect, telemetry, placedBoxes);
+      this._renderGuides(ctx, aspect, placedBoxes);
     }
 
     // Layer 2: Head / Upper / Lower / Axis Body Lines
     if (this.pose?.joints) {
-      this._renderBodyParts(ctx, aspect, telemetry);
+      this._renderBodyParts(ctx, aspect, placedBoxes);
     }
 
     // Layer 3: Custom User Lines, Angles, Circles, Freehand
     this._renderCustomDrawings(ctx, aspect, placedBoxes);
-
-    // Layer 4: Non-intrusive bottom-edge telemetry chips (avoids overlapping body)
-    this._renderTelemetryBar(ctx, telemetry);
 
     // Pending 3-point angle points
     if (this.pendingAnglePoints.length > 0) {
@@ -608,8 +552,9 @@ export class OverlayCanvas {
     ctx.restore();
   }
 
-  _renderGuides(ctx, aspect, telemetry, placedBoxes) {
+  _renderGuides(ctx, aspect, placedBoxes) {
     const active = this.overlayConfig.activeGuides || {};
+    const showLabels = this.overlayConfig.showLabels !== false;
     const styleMap = {
       shaftPlane: { color: '#a3e635', dash: [6, 5], label: 'シャフト' },
       elbowPlane: { color: '#38bdf8', dash: [5, 5], label: 'エルボー' },
@@ -655,16 +600,15 @@ export class OverlayCanvas {
 
         if (key === 'spineGuide') {
           const deg = Math.round(calcLineTiltFromVertical(g.a, g.b, aspect));
-          if (!this.pose?.joints || !this.overlayConfig.bodyParts?.axis) {
-            telemetry.push({ text: `前傾基準 ${deg}°`, short: `前傾${deg}°`, color: st.color });
-          }
-          if (isDraggingThis) {
+          const hasLiveAxis = Boolean(this.pose?.joints && this.overlayConfig.bodyParts?.axis);
+          if (isDraggingThis || (showLabels && !hasLiveAxis)) {
             ctx.globalAlpha = 1;
-            this._drawPillLabel(ctx, pb.x + 28, pb.y - 10, `${st.label} ${deg}°`, st.color, undefined, placedBoxes);
+            const labelText = isDraggingThis ? `${st.label} ${deg}°` : `前傾 ${deg}°`;
+            this._drawPillLabel(ctx, pb.x + (isSmall ? 18 : 24), pb.y - 6, labelText, st.color, undefined, placedBoxes);
           }
         } else if (isDraggingThis) {
           ctx.globalAlpha = 1;
-          this._drawPillLabel(ctx, pb.x, pb.y - 14, st.label, st.color, undefined, placedBoxes);
+          this._drawPillLabel(ctx, pb.x, pb.y - 12, st.label, st.color, undefined, placedBoxes);
         }
 
         if (this.interactive && this.tool === 'select') {
@@ -695,8 +639,9 @@ export class OverlayCanvas {
     }
   }
 
-  _renderBodyParts(ctx, aspect, telemetry) {
+  _renderBodyParts(ctx, aspect, placedBoxes) {
     const parts = this.overlayConfig.bodyParts || {};
+    const showLabels = this.overlayConfig.showLabels !== false;
     const j = this.pose.joints;
     const base = this.pose.addressJoints || j;
     const isSmall = this.compact || this.cssWidth < 260;
@@ -746,8 +691,11 @@ export class OverlayCanvas {
       drawNode(j.rHip, c);
       drawNode(j.lKnee, c);
       drawNode(j.rKnee, c);
-      const kneeAngle = Math.round(calcAngle3Points(j.lHip, j.lKnee, j.lAnkle, aspect));
-      telemetry.push({ text: `膝 ${kneeAngle}°`, short: `膝${kneeAngle}°`, color: c });
+      if (showLabels) {
+        const kneeAngle = Math.round(calcAngle3Points(j.lHip, j.lKnee, j.lAnkle, aspect));
+        const kp = this._normToPx(j.lKnee);
+        this._drawPillLabel(ctx, kp.x - (isSmall ? 18 : 22), kp.y, `膝 ${kneeAngle}°`, c, undefined, placedBoxes);
+      }
     }
 
     // 2. 上半身 (Upper Body — Amber #f59e0b)
@@ -764,8 +712,12 @@ export class OverlayCanvas {
       drawNode(j.rShoulder, c);
       drawNode(j.lElbow, c);
       drawNode(j.rElbow, c);
-      const leadArm = Math.round(calcAngle3Points(j.lShoulder, j.lElbow, j.lWrist, aspect));
-      telemetry.push({ text: `左腕 ${leadArm}°`, short: `腕${leadArm}°`, color: c });
+      if (showLabels) {
+        const midShoulder = { x: (j.lShoulder.x + j.rShoulder.x) * 0.5, y: (j.lShoulder.y + j.rShoulder.y) * 0.5 };
+        const sp = this._normToPx(midShoulder);
+        const leadArm = Math.round(calcAngle3Points(j.lShoulder, j.lElbow, j.lWrist, aspect));
+        this._drawPillLabel(ctx, sp.x + (isSmall ? 20 : 26), sp.y - 6, `腕 ${leadArm}°`, c, undefined, placedBoxes);
+      }
     }
 
     // 3. 頭 (Head — Sky Blue #38bdf8)
@@ -794,8 +746,10 @@ export class OverlayCanvas {
       ctx.stroke();
       ctx.restore();
 
-      const driftCm = (distance2D(base.head || j.head, j.head, aspect) * 175).toFixed(1);
-      telemetry.push({ text: `頭ブレ ${driftCm}cm`, short: `頭${driftCm}cm`, color: c });
+      if (showLabels) {
+        const driftCm = (distance2D(base.head || j.head, j.head, aspect) * 175).toFixed(1);
+        this._drawPillLabel(ctx, hp.x, hp.y - (isSmall ? 16 : 20), `頭 ${driftCm}cm`, c, undefined, placedBoxes);
+      }
     }
 
     // 4. 軸ライン (Spine Axis — Rose Red #f43f5e)
@@ -821,8 +775,18 @@ export class OverlayCanvas {
       drawNode(j.pelvis, c, 3.6);
       drawNode(j.neck, c, 3.6);
 
-      const spineDeg = Math.round(calcLineTiltFromVertical(j.pelvis, j.neck, aspect));
-      telemetry.push({ text: `軸 ${spineDeg}°`, short: `軸${spineDeg}°`, color: c });
+      if (showLabels) {
+        const spineDeg = Math.round(calcLineTiltFromVertical(j.pelvis, j.neck, aspect));
+        this._drawPillLabel(
+          ctx,
+          (pelPx.x + neckPx.x) * 0.5 - (isSmall ? 20 : 26),
+          (pelPx.y + neckPx.y) * 0.5,
+          `軸 ${spineDeg}°`,
+          c,
+          undefined,
+          placedBoxes,
+        );
+      }
     }
 
     // Calibrate handles
