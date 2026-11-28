@@ -35,6 +35,10 @@ class SwingLabServerAndAssetsTest(unittest.TestCase):
             ("/assets/pro/rory_faceon_driver.mp4", "video/mp4"),
             ("/assets/pro/rory_dtl_iron.mp4", "video/mp4"),
             ("/assets/pro/rory_faceon_iron.mp4", "video/mp4"),
+            ("/assets/pro/rory_dtl_driver_poses.json", "application/json"),
+            ("/assets/pro/rory_faceon_driver_poses.json", "application/json"),
+            ("/assets/pro/rory_dtl_iron_poses.json", "application/json"),
+            ("/assets/pro/rory_faceon_iron_poses.json", "application/json"),
             ("/css/tokens.css", "text/css"),
             ("/js/main.js", "application/javascript"),
         ]
@@ -99,6 +103,19 @@ class SwingLabServerAndAssetsTest(unittest.TestCase):
             video_path = ROOT_DIR / rel
             self.assertTrue(video_path.is_file(), f"Missing pro reference video: {rel}")
             self.assertGreater(video_path.stat().st_size, 10_000, f"Pro reference video too small: {rel}")
+
+    def test_pro_pose_tracks_exist_and_valid(self) -> None:
+        pro_js = (ROOT_DIR / "js/data/proSwings.js").read_text(encoding="utf-8")
+        pose_refs = re.findall(r"poseTrackUrl:\s*'\./([^']+\.json)'", pro_js)
+        self.assertGreaterEqual(len(pose_refs), 4)
+        for rel in pose_refs:
+            pose_path = ROOT_DIR / rel
+            self.assertTrue(pose_path.is_file(), f"Missing pose track: {rel}")
+            data = json.loads(pose_path.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(data.get("frames", [])), 30, rel)
+            first_joints = data["frames"][0]["joints"]
+            for key in ("lShoulder", "rShoulder", "lElbow", "rElbow", "lWrist", "rWrist", "pelvis", "neck"):
+                self.assertIn(key, first_joints, f"{rel} missing {key}")
 
     def test_geometry_aspect_correction_present(self) -> None:
         geom = (ROOT_DIR / "js/utils/geometry.js").read_text(encoding="utf-8")

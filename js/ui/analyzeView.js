@@ -2,7 +2,11 @@ import { SWING_PROFILES } from '../data/proSwings.js';
 import { updateSwing } from '../db.js';
 import { GUIDE_LABELS, OverlayCanvas } from '../engine/overlayCanvas.js';
 import { createMediaAdapter } from '../engine/playbackController.js';
-import { detectPoseOnVideoFrame } from '../engine/poseEstimator.js';
+import {
+  buildVideoPoseTrack,
+  detectPoseOnVideoFrame,
+  interpolatePoseTrack,
+} from '../engine/poseEstimator.js';
 import { getActiveSwing, getState, setState, updateOverlayConfig } from '../state.js';
 import { ANGLE_LABELS, escapeHtml, formatTimecode } from '../utils/format.js';
 
@@ -14,6 +18,8 @@ export function mountAnalyzeView(container, callbacks) {
   let overlay = null;
   let loadedSwingId = null;
   let manualPoseJoints = null;
+  let activePoseTrack = null;
+  let trackGen = 0;
   let loopA = null;
   let loopB = null;
   let jogDragging = false;
@@ -150,6 +156,22 @@ export function mountAnalyzeView(container, callbacks) {
     },
     onJointCalibrated: (key, pt) => {
       if (manualPoseJoints) manualPoseJoints[key] = pt;
+      if (activePoseTrack?.frames?.length) {
+        const curT = adapter?.getTime() || 0;
+        let best = activePoseTrack.frames[0];
+        let bestDiff = Math.abs(best.t - curT);
+        for (const fr of activePoseTrack.frames) {
+          const d = Math.abs(fr.t - curT);
+          if (d < bestDiff) {
+            best = fr;
+            bestDiff = d;
+          }
+        }
+        if (best?.joints) best.joints[key] = pt;
+        if (curT < 0.25 && activePoseTrack.addressJoints) {
+          activePoseTrack.addressJoints[key] = pt;
+        }
+      }
     },
   });
 
@@ -262,7 +284,10 @@ export function mountAnalyzeView(container, callbacks) {
     }
 
     loadedSwingId = swing.id;
+    trackGen += 1;
+    const myGen = trackGen;
     manualPoseJoints = null;
+    activePoseTrack = swing.poseTrack?.frames?.length ? swing.poseTrack : null;
     loopA = null;
     loopB = null;
     abBtn.textContent = 'A-B';
@@ -291,14 +316,43 @@ export function mountAnalyzeView(container, callbacks) {
         videoEl,
         blob: swing.videoBlob,
         fps: swing.fps || getState().settings.defaultFps || 60,
+        poseProvider: (t) => {
+          if (activePoseTrack) return interpolatePoseTrack(activePoseTrack, t);
+          if (manualPoseJoints) {
+            return { joints: manualPoseJoints, addressJoints: manualPoseJoints, phaseLabel: 'AI/手動骨格' };
+          }
+          return null;
+        },
         onTimeUpdate: onTime,
       });
       videoEl.onloadeddata = async () => {
         scrubber.max = String(adapter.getDuration());
-        const det = await detectPoseOnVideoFrame(videoEl, swing.angle, 0);
-        manualPoseJoints = det.joints;
-        overlay.setAngle(swing.angle, det.joints);
-        syncPoseOverlay();
+        if (activePoseTrack?.frames?.length) {
+          if (!swing.guides && activePoseTrack.addressJoints) {
+            overlay.setAngle(swing.angle, activePoseTrack.addressJoints);
+          }
+          syncPoseOverlay();
+          return;
+        }
+        const track = await buildVideoPoseTrack(swing.videoBlob);
+        if (myGen !== trackGen || loadedSwingId !== swing.id) return;
+        if (track) {
+          activePoseTrack = track;
+          swing.poseTrack = track;
+          await updateSwing(swing.id, { poseTrack: track });
+          if (!swing.guides && track.addressJoints) {
+            overlay.setAngle(swing.angle, track.addressJoints);
+          }
+          syncPoseOverlay();
+        } else {
+          const det = await detectPoseOnVideoFrame(videoEl, swing.angle, 0, { allowFallback: false });
+          if (myGen !== trackGen || loadedSwingId !== swing.id) return;
+          if (det.joints) {
+            manualPoseJoints = det.joints;
+            if (!swing.guides) overlay.setAngle(swing.angle, det.joints);
+            syncPoseOverlay();
+          }
+        }
       };
     } else {
       const profileId =
@@ -475,8 +529,24 @@ export function mountAnalyzeView(container, callbacks) {
       callbacks.showToast('デモモデルは60fps精密骨格を自動追跡しています');
       return;
     }
+    const myGen = trackGen;
+    callbacks.showToast('動画全体の腕・骨格をAI解析中...');
+    const track = await buildVideoPoseTrack(swing.videoBlob);
+    if (myGen !== trackGen || loadedSwingId !== swing.id) return;
+    if (track) {
+      activePoseTrack = track;
+      manualPoseJoints = null;
+      swing.poseTrack = track;
+      await updateSwing(swing.id, { poseTrack: track });
+      if (!swing.guides && track.addressJoints) {
+        overlay.setAngle(swing.angle, track.addressJoints);
+      }
+      syncPoseOverlay();
+      callbacks.showToast('動画全体のAI骨格トレースを更新しました');
+      return;
+    }
     const ratio = (adapter?.getTime() || 0) / Math.max(0.1, adapter?.getDuration() || 1);
-    const res = await detectPoseOnVideoFrame(videoEl, swing.angle, ratio);
+    const res = await detectPoseOnVideoFrame(videoEl, swing.angle, ratio, { allowFallback: true });
     manualPoseJoints = res.joints;
     syncPoseOverlay();
     callbacks.showToast(

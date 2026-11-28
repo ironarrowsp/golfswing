@@ -712,11 +712,20 @@ export class OverlayCanvas {
       drawNode(j.rShoulder, c);
       drawNode(j.lElbow, c);
       drawNode(j.rElbow, c);
-      if (showLabels) {
-        const midShoulder = { x: (j.lShoulder.x + j.rShoulder.x) * 0.5, y: (j.lShoulder.y + j.rShoulder.y) * 0.5 };
-        const sp = this._normToPx(midShoulder);
+      if (showLabels && j.lElbow) {
+        const ep = this._normToPx(j.lElbow);
+        const pelPx = j.pelvis ? this._normToPx(j.pelvis) : ep;
+        const dirX = ep.x >= pelPx.x ? 1 : -1;
         const leadArm = Math.round(calcAngle3Points(j.lShoulder, j.lElbow, j.lWrist, aspect));
-        this._drawPillLabel(ctx, sp.x + (isSmall ? 20 : 26), sp.y - 6, `腕 ${leadArm}°`, c, undefined, placedBoxes);
+        this._drawPillLabel(
+          ctx,
+          ep.x + dirX * (isSmall ? 18 : 22),
+          ep.y - 6,
+          `腕 ${leadArm}°`,
+          c,
+          undefined,
+          placedBoxes,
+        );
       }
     }
 

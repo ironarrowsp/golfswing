@@ -1,4 +1,4 @@
-const CACHE_NAME = 'golfswing-v15';
+const CACHE_NAME = 'golfswing-v16';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -8,6 +8,10 @@ const APP_SHELL = [
   '/assets/pro/rory_faceon_driver.mp4',
   '/assets/pro/rory_dtl_iron.mp4',
   '/assets/pro/rory_faceon_iron.mp4',
+  '/assets/pro/rory_dtl_driver_poses.json',
+  '/assets/pro/rory_faceon_driver_poses.json',
+  '/assets/pro/rory_dtl_iron_poses.json',
+  '/assets/pro/rory_faceon_iron_poses.json',
   '/css/tokens.css',
   '/css/layout.css',
   '/css/components.css',

@@ -3,6 +3,7 @@ import { deleteCustomProVideo, getCustomProVideo, saveCustomProVideo, updateSwin
 import { getReferenceVideoPoseAtTime } from '../engine/kinematicRenderer.js';
 import { OverlayCanvas } from '../engine/overlayCanvas.js';
 import { createMediaAdapter } from '../engine/playbackController.js';
+import { buildVideoPoseTrack, interpolatePoseTrack, loadPoseTrackJson } from '../engine/poseEstimator.js';
 import { SyncController } from '../engine/syncController.js';
 import { getActiveSwing, getState, setState } from '../state.js';
 import { ANGLE_LABELS, escapeHtml, formatTimecode } from '../utils/format.js';
@@ -17,6 +18,8 @@ export function mountCompareView(container, callbacks) {
   let loadedUserId = null;
   let loadedProSlot = null;
   let activeProRefVideo = null;
+  let userTrackGen = 0;
+  let proTrackGen = 0;
   const sync = new SyncController();
 
   container.innerHTML = `
@@ -330,9 +333,13 @@ export function mountCompareView(container, callbacks) {
     loadedUserId = swing.id;
 
     if (userAdapter) userAdapter.destroy();
+    userTrackGen += 1;
+    const myUserGen = userTrackGen;
     const isVideo = Boolean(swing.videoBlob);
     userVideo.hidden = !isVideo;
     userCanvas.hidden = isVideo;
+
+    let userPoseTrack = swing.poseTrack?.frames?.length ? swing.poseTrack : null;
 
     const onTime = (t, dur) => {
       scrubber.max = String(dur || 2.35);
@@ -353,9 +360,23 @@ export function mountCompareView(container, callbacks) {
         videoEl: userVideo,
         blob: swing.videoBlob,
         fps: swing.fps || 60,
+        poseProvider: (t) => (userPoseTrack ? interpolatePoseTrack(userPoseTrack, t) : null),
         onTimeUpdate: onTime,
         onEnded: syncPlayButtons,
       });
+      if (!userPoseTrack) {
+        buildVideoPoseTrack(swing.videoBlob).then(async (track) => {
+          if (!track || myUserGen !== userTrackGen || loadedUserId !== swing.id) return;
+          userPoseTrack = track;
+          swing.poseTrack = track;
+          await updateSwing(swing.id, { poseTrack: track });
+          if (!swing.guides && track.addressJoints) {
+            userOverlay.setAngle(swing.angle, track.addressJoints);
+          }
+          const p = userAdapter?.getPose();
+          if (p) userOverlay.setPose(p);
+        });
+      }
     } else {
       const profileId =
         swing.kinematicProfileId || (swing.angle === 'faceon' ? 'demo_amateur_faceon' : 'demo_amateur_dtl');
@@ -370,7 +391,9 @@ export function mountCompareView(container, callbacks) {
     }
 
     userAdapter.setRate(getState().playbackRate);
-    userOverlay.setAngle(swing.angle, userAdapter.getPose()?.addressJoints);
+    const initialUserPose = userAdapter.getPose();
+    userOverlay.setAngle(swing.angle, userPoseTrack?.addressJoints || initialUserPose?.addressJoints);
+    if (initialUserPose) userOverlay.setPose(initialUserPose);
     if (swing.guides) userOverlay.setGuides(swing.guides);
   }
 
@@ -381,14 +404,21 @@ export function mountCompareView(container, callbacks) {
     loadedProSlot = slotKey;
 
     if (proAdapter) proAdapter.destroy();
+    proTrackGen += 1;
+    const myProGen = proTrackGen;
 
     const custom = await getCustomProVideo(slotKey);
+    if (myProGen !== proTrackGen) return;
     const hasCustom = Boolean(custom?.blob);
     const proMeta = PRO_CATALOG[compareProId] || PRO_CATALOG.rory;
     const proProf = getProProfile(compareProId, compareAngle, compareClub);
     const refVideo = !hasCustom && proProf.referenceVideo?.url ? proProf.referenceVideo : null;
     const isVideoPro = hasCustom || Boolean(refVideo);
     activeProRefVideo = refVideo;
+
+    let proPoseTrack = refVideo?.poseTrackUrl ? await loadPoseTrackJson(refVideo.poseTrackUrl) : null;
+    if (myProGen !== proTrackGen) return;
+    let customPoseTrack = hasCustom && custom.poseTrack?.frames?.length ? custom.poseTrack : null;
 
     resetProBtn.hidden = !hasCustom;
     proVideo.hidden = !isVideoPro;
@@ -416,17 +446,29 @@ export function mountCompareView(container, callbacks) {
         videoEl: proVideo,
         blob: custom.blob,
         fps: 60,
+        poseProvider: (t) => (customPoseTrack ? interpolatePoseTrack(customPoseTrack, t) : null),
         onTimeUpdate: onProTime,
         onEnded: syncPlayButtons,
       });
       proVideo.addEventListener('loadedmetadata', () => proOverlay.render(), { once: true });
+      if (!customPoseTrack) {
+        buildVideoPoseTrack(custom.blob).then(async (track) => {
+          if (!track || myProGen !== proTrackGen || loadedProSlot !== slotKey) return;
+          customPoseTrack = track;
+          await saveCustomProVideo(slotKey, custom.blob, { name: custom.name, poseTrack: track });
+          if (track.addressJoints) proOverlay.setAngle(compareAngle, track.addressJoints);
+          const p = proAdapter?.getPose();
+          if (p) proOverlay.setPose(p);
+        });
+      }
     } else if (refVideo) {
       proAdapter = createMediaAdapter({
         type: 'video',
         videoEl: proVideo,
         src: refVideo.url,
         duration: refVideo.duration,
-        poseProvider: (t) => getReferenceVideoPoseAtTime(proProf.id, t),
+        poseProvider: (t) =>
+          proPoseTrack ? interpolatePoseTrack(proPoseTrack, t, proProf) : getReferenceVideoPoseAtTime(proProf.id, t),
         fps: proFps,
         onTimeUpdate: onProTime,
         onEnded: syncPlayButtons,
@@ -455,7 +497,14 @@ export function mountCompareView(container, callbacks) {
 
     proAdapter.setRate(getState().playbackRate);
     const initialPose = proAdapter.getPose();
-    proOverlay.setAngle(compareAngle, refVideo?.addressJoints || initialPose?.addressJoints);
+    const refAddress = proPoseTrack?.addressJoints
+      ? {
+          ...(refVideo?.addressJoints || {}),
+          ...proPoseTrack.addressJoints,
+          ball: refVideo?.addressJoints?.ball || proPoseTrack.addressJoints?.ball,
+        }
+      : customPoseTrack?.addressJoints || refVideo?.addressJoints;
+    proOverlay.setAngle(compareAngle, refAddress || initialPose?.addressJoints);
     proOverlay.setPose(initialPose);
     renderProNotesCard();
   }

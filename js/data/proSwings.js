@@ -539,6 +539,7 @@ export const SWING_PROFILES = {
     jerseyColor: PRO_CATALOG.rory.jerseyColor,
     referenceVideo: {
       url: './assets/pro/rory_dtl_driver.mp4',
+      poseTrackUrl: './assets/pro/rory_dtl_driver_poses.json',
       label: 'R.マキロイ 実写動画 (1W)',
       sourceUrl: 'https://www.youtube.com/watch?v=P7Hn0cL05AM',
       sourceRange: '4:40-4:41',
@@ -600,6 +601,7 @@ export const SWING_PROFILES = {
     jerseyColor: PRO_CATALOG.rory.jerseyColor,
     referenceVideo: {
       url: './assets/pro/rory_faceon_driver.mp4',
+      poseTrackUrl: './assets/pro/rory_faceon_driver_poses.json',
       label: 'R.マキロイ 実写動画 (1W 正面)',
       sourceUrl: 'https://www.youtube.com/watch?v=P7Hn0cL05AM',
       sourceRange: '1:43-1:44',
@@ -850,6 +852,7 @@ function deriveIronProfile(baseProfile) {
 SWING_PROFILES.rory_dtl_iron = deriveIronProfile(SWING_PROFILES.rory_dtl);
 SWING_PROFILES.rory_dtl_iron.referenceVideo = {
   url: './assets/pro/rory_dtl_iron.mp4',
+  poseTrackUrl: './assets/pro/rory_dtl_iron_poses.json',
   label: 'R.マキロイ 実写動画 (7I 後方)',
   sourceUrl: 'https://www.youtube.com/watch?v=P7Hn0cL05AM',
   sourceRange: '0:00-0:02',
@@ -885,6 +888,7 @@ SWING_PROFILES.rory_dtl_iron.referenceVideo = {
 SWING_PROFILES.rory_faceon_iron = deriveIronProfile(SWING_PROFILES.rory_faceon);
 SWING_PROFILES.rory_faceon_iron.referenceVideo = {
   url: './assets/pro/rory_faceon_iron.mp4',
+  poseTrackUrl: './assets/pro/rory_faceon_iron_poses.json',
   label: 'R.マキロイ 実写動画 (7I 正面)',
   sourceUrl: 'https://www.youtube.com/shorts/TXmpstH2du0',
   sourceRange: '0:01-0:03',
