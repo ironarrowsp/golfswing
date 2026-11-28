@@ -32,10 +32,21 @@ async function generateVideoThumbnail(blob) {
     video.src = url;
 
     const cleanup = () => URL.revokeObjectURL(url);
+    let captured = false;
     video.onloadeddata = () => {
-      video.currentTime = Math.min(0.15, (video.duration || 1) * 0.1);
+      if (!Number.isFinite(video.duration) || video.duration <= 0) {
+        video.currentTime = 1e6;
+      } else {
+        video.currentTime = Math.min(0.15, (video.duration || 1) * 0.1);
+      }
     };
     video.onseeked = () => {
+      if (!captured && (!Number.isFinite(video.duration) || video.currentTime > (video.duration || 0) * 0.9)) {
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 2.5;
+        captured = true;
+        video.currentTime = Math.min(0.15, dur * 0.1);
+        return;
+      }
       try {
         const canvas = document.createElement('canvas');
         canvas.width = 180;
@@ -43,11 +54,13 @@ async function generateVideoThumbnail(blob) {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration) : 2.5;
         cleanup();
-        resolve({ dataUrl, duration: Number(video.duration) || 2.5 });
+        resolve({ dataUrl, duration: dur });
       } catch {
         cleanup();
-        resolve({ dataUrl: '', duration: Number(video.duration) || 2.5 });
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? Number(video.duration) : 2.5;
+        resolve({ dataUrl: '', duration: dur });
       }
     };
     video.onerror = () => {
@@ -216,14 +229,23 @@ async function bootstrap() {
   guidedStartBtn.addEventListener('click', () => {
     if (!camStream || typeof MediaRecorder === 'undefined') return;
     recChunks = [];
-    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
-    recorder = new MediaRecorder(camStream, { mimeType: mime });
+    const mimeCandidates = [
+      'video/mp4;codecs=avc1.42E01E',
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    const mime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    recorder = mime ? new MediaRecorder(camStream, { mimeType: mime }) : new MediaRecorder(camStream);
     recorder.ondataavailable = (ev) => {
       if (ev.data.size > 0) recChunks.push(ev.data);
     };
     recorder.onstop = () => {
-      const blob = new Blob(recChunks, { type: mime });
-      handleSelectedBlob(blob, 'ガイド撮影スイング.webm');
+      const actualMime = recorder.mimeType || mime || 'video/webm';
+      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(recChunks, { type: actualMime });
+      handleSelectedBlob(blob, `ガイド撮影スイング.${ext}`);
       guidedRecBadge.hidden = true;
       guidedStartBtn.disabled = false;
       guidedStopBtn.disabled = true;

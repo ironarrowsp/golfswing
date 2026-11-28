@@ -2,6 +2,7 @@ import { SWING_PROFILES } from '../data/proSwings.js';
 import { PHASE_LABELS } from '../utils/format.js';
 import { clamp, lerp } from '../utils/geometry.js';
 import { getPhaseAtTime, getPoseAtTime } from './kinematicRenderer.js';
+import { isUserVideoBusy } from './playbackController.js';
 
 const TASKS_VISION_ESM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
 const TASKS_VISION_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
@@ -430,11 +431,24 @@ function seekOffscreenVideo(video, t) {
   });
 }
 
+function waitForUserIdle() {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!isUserVideoBusy()) {
+        resolve();
+        return;
+      }
+      setTimeout(check, 90);
+    };
+    check();
+  });
+}
+
 /**
  * Track full-body pose across an entire user/custom video using MediaPipe VIDEO mode
  * on a detached offscreen <video>, returning a smoothed, interpolatable poseTrack.
  */
-export async function buildVideoPoseTrack(blobOrUrl, { fps = 24, maxSamples = 64, onProgress = null } = {}) {
+export async function buildVideoPoseTrack(blobOrUrl, { fps = 20, maxSamples = 52, onProgress = null } = {}) {
   if (!blobOrUrl) return null;
   const landmarker = await getLandmarker('VIDEO');
   if (!landmarker) return null;
@@ -458,7 +472,14 @@ export async function buildVideoPoseTrack(blobOrUrl, { fps = 24, maxSamples = 64
       video.onerror = () => resolve(false);
       setTimeout(() => resolve(false), 8000);
     });
-    if (!loaded || !video.videoWidth || !Number.isFinite(video.duration) || video.duration <= 0.05) {
+    if (!loaded || !video.videoWidth) {
+      return null;
+    }
+    if (!Number.isFinite(video.duration) || video.duration <= 0) {
+      await seekOffscreenVideo(video, 1e6);
+      await seekOffscreenVideo(video, 0);
+    }
+    if (!Number.isFinite(video.duration) || video.duration <= 0.05) {
       return null;
     }
 
@@ -467,6 +488,7 @@ export async function buildVideoPoseTrack(blobOrUrl, { fps = 24, maxSamples = 64
     const canvas = document.createElement('canvas');
 
     // Warmup decoder + VIDEO tracker on frame 0 via explicit canvas rasterization
+    await waitForUserIdle();
     await seekOffscreenVideo(video, 0);
     drawVideoToCanvas(video, canvas);
     lastVideoTimestampMs = Math.max(lastVideoTimestampMs + 500, performance.now());
@@ -477,6 +499,8 @@ export async function buildVideoPoseTrack(blobOrUrl, { fps = 24, maxSamples = 64
     const rawFrames = [];
     let detectedCount = 0;
     for (let i = 0; i < count; i += 1) {
+      // Always yield decoder & main thread whenever user is scrubbing or playing video
+      await waitForUserIdle();
       const t = count === 1 ? 0 : (duration * i) / (count - 1);
       await seekOffscreenVideo(video, Math.min(duration - 0.002, t));
       drawVideoToCanvas(video, canvas);
@@ -491,6 +515,7 @@ export async function buildVideoPoseTrack(blobOrUrl, { fps = 24, maxSamples = 64
         rawFrames.push({ t: Number(t.toFixed(4)), joints: null, visibility: null });
       }
       if (onProgress) onProgress((i + 1) / count);
+      await new Promise((r) => setTimeout(r, 16));
     }
 
     if (detectedCount < 3) return null;
@@ -514,6 +539,7 @@ export async function buildVideoPoseTrack(blobOrUrl, { fps = 24, maxSamples = 64
 
 /**
  * Sample pose timeline + JPEG thumbnails across key swing phases for AI Analysis.
+ * Uses a dedicated offscreen <video> for real recordings so the live scrubber/video is never disturbed.
  */
 export async function extractSwingTimeline(swing, mediaAdapter) {
   if (swing.kinematicProfileId && SWING_PROFILES[swing.kinematicProfileId]) {
@@ -536,8 +562,7 @@ export async function extractSwingTimeline(swing, mediaAdapter) {
     return { source: 'kinematic', profile, timeline, keyframes };
   }
 
-  // Real recorded video: sample 8 timestamps across duration, using tracked poseTrack when present
-  const duration = Math.max(0.8, mediaAdapter?.getDuration() || swing.duration || 2.2);
+  // Real recorded video: sample 8 timestamps across duration using a detached offscreen <video>
   const ratioMap = [
     { phase: 'P1', ratio: 0.06 },
     { phase: 'P2', ratio: 0.2 },
@@ -551,35 +576,73 @@ export async function extractSwingTimeline(swing, mediaAdapter) {
 
   const timeline = [];
   const keyframes = [];
-  const videoEl = document.querySelector('#analyze-video');
-  const prevTime = mediaAdapter?.getTime() || 0;
+  let duration = Math.max(0.8, mediaAdapter?.getDuration() || swing.duration || 2.2);
 
-  for (const item of ratioMap) {
-    const t = duration * item.ratio;
-    const tracked = swing.poseTrack ? interpolatePoseTrack(swing.poseTrack, t) : null;
-    if (mediaAdapter && videoEl && videoEl.videoWidth > 0) {
-      mediaAdapter.seek(t);
-      await new Promise((r) => setTimeout(r, 45));
-      if (tracked?.joints) {
-        timeline.push({ phase: item.phase, t, joints: tracked.joints });
-      } else {
-        const det = await detectPoseOnVideoFrame(videoEl, swing.angle, item.ratio, { allowFallback: true });
-        timeline.push({ phase: item.phase, t, joints: det.joints });
+  let offVideo = null;
+  let offUrl = null;
+  const captureCanvas = document.createElement('canvas');
+
+  if (swing.videoBlob) {
+    offVideo = document.createElement('video');
+    offVideo.muted = true;
+    offVideo.playsInline = true;
+    offVideo.preload = 'auto';
+    offUrl = URL.createObjectURL(swing.videoBlob);
+    offVideo.src = offUrl;
+    const ok = await new Promise((resolve) => {
+      offVideo.onloadeddata = () => resolve(true);
+      offVideo.onerror = () => resolve(false);
+      setTimeout(() => resolve(false), 6000);
+    });
+    if (ok && offVideo.videoWidth > 0) {
+      if (Number.isFinite(offVideo.duration) && offVideo.duration > 0.2) {
+        duration = offVideo.duration;
       }
-      if (['P1', 'P4', 'P6', 'P7'].includes(item.phase)) {
-        keyframes.push({ label: item.phase, dataUrl: mediaAdapter.captureFrameDataUrl(320) });
-      }
-    } else if (tracked?.joints) {
-      timeline.push({ phase: item.phase, t, joints: tracked.joints });
     } else {
-      const fallback = getPoseAtTime(
-        swing.angle === 'faceon' ? 'demo_amateur_faceon' : 'demo_amateur_dtl',
-        item.ratio * 2.35,
-      );
-      timeline.push({ phase: item.phase, t, joints: fallback.joints });
+      offVideo.removeAttribute('src');
+      offVideo.load();
+      URL.revokeObjectURL(offUrl);
+      offVideo = null;
+      offUrl = null;
     }
   }
-  if (mediaAdapter) mediaAdapter.seek(prevTime);
+
+  try {
+    for (const item of ratioMap) {
+      const t = duration * item.ratio;
+      const tracked = swing.poseTrack ? interpolatePoseTrack(swing.poseTrack, t) : null;
+      const needFrame = ['P1', 'P4', 'P6', 'P7'].includes(item.phase) || !tracked?.joints;
+
+      if (offVideo && needFrame) {
+        await seekOffscreenVideo(offVideo, Math.min(duration - 0.005, t));
+      }
+
+      if (tracked?.joints) {
+        timeline.push({ phase: item.phase, t, joints: tracked.joints });
+      } else if (offVideo) {
+        const det = await detectPoseOnVideoFrame(offVideo, swing.angle, item.ratio, { allowFallback: true });
+        timeline.push({ phase: item.phase, t, joints: det.joints });
+      } else {
+        const fallback = getPoseAtTime(
+          swing.angle === 'faceon' ? 'demo_amateur_faceon' : 'demo_amateur_dtl',
+          item.ratio * 2.35,
+        );
+        timeline.push({ phase: item.phase, t, joints: fallback.joints });
+      }
+
+      if (offVideo && ['P1', 'P4', 'P6', 'P7'].includes(item.phase)) {
+        if (drawVideoToCanvas(offVideo, captureCanvas, 320)) {
+          keyframes.push({ label: item.phase, dataUrl: captureCanvas.toDataURL('image/jpeg', 0.78) });
+        }
+      }
+    }
+  } finally {
+    if (offVideo) {
+      offVideo.removeAttribute('src');
+      offVideo.load();
+    }
+    if (offUrl) URL.revokeObjectURL(offUrl);
+  }
 
   return { source: 'video', profile: null, timeline, keyframes };
 }

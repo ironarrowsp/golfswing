@@ -22,6 +22,7 @@ export function mountAnalyzeView(container, callbacks) {
   let trackGen = 0;
   let loopA = null;
   let loopB = null;
+  let scrubberDragging = false;
   let jogDragging = false;
   let jogLastX = 0;
 
@@ -303,17 +304,22 @@ export function mountAnalyzeView(container, callbacks) {
     kinCanvas.hidden = isVideo;
 
     const onTime = (t, dur) => {
-      scrubber.max = String(dur || 2.35);
-      scrubber.value = String(t);
+      const nextMax = String(dur || 2.35);
+      if (scrubber.max !== nextMax) scrubber.max = nextMax;
+      if (!scrubberDragging) scrubber.value = String(t);
       timePill.textContent = formatTimecode(t, swing.fps || 60);
       playBtn.textContent = adapter?.isPlaying() ? '⏸ 一時停止' : '▶ 再生';
       syncPoseOverlay();
     };
 
+    videoEl.onloadeddata = null;
     if (isVideo) {
+      let poseTrackRequested = false;
       adapter = createMediaAdapter({
         type: 'video',
         videoEl,
+        scrubCanvasEl: kinCanvas,
+        enableScrubCache: true,
         blob: swing.videoBlob,
         fps: swing.fps || getState().settings.defaultFps || 60,
         poseProvider: (t) => {
@@ -326,7 +332,10 @@ export function mountAnalyzeView(container, callbacks) {
         onTimeUpdate: onTime,
       });
       videoEl.onloadeddata = async () => {
-        scrubber.max = String(adapter.getDuration());
+        const nextMax = String(adapter.getDuration());
+        if (scrubber.max !== nextMax) scrubber.max = nextMax;
+        if (poseTrackRequested) return;
+        poseTrackRequested = true;
         if (activePoseTrack?.frames?.length) {
           if (!swing.guides && activePoseTrack.addressJoints) {
             overlay.setAngle(swing.angle, activePoseTrack.addressJoints);
@@ -398,8 +407,24 @@ export function mountAnalyzeView(container, callbacks) {
     callbacks.onSwingChanged();
   });
 
-  scrubber.addEventListener('input', () => {
+  const beginScrub = () => {
+    scrubberDragging = true;
     adapter?.pause();
+    adapter?.setScrubbing?.(true);
+  };
+  const endScrub = () => {
+    if (!scrubberDragging) return;
+    scrubberDragging = false;
+    adapter?.setScrubbing?.(false);
+  };
+  scrubber.addEventListener('pointerdown', beginScrub);
+  scrubber.addEventListener('touchstart', beginScrub, { passive: true });
+  scrubber.addEventListener('pointerup', endScrub);
+  scrubber.addEventListener('pointercancel', endScrub);
+  scrubber.addEventListener('touchend', endScrub);
+  scrubber.addEventListener('change', endScrub);
+  scrubber.addEventListener('input', () => {
+    if (!scrubberDragging) beginScrub();
     adapter?.seek(Number(scrubber.value));
   });
 
@@ -416,6 +441,7 @@ export function mountAnalyzeView(container, callbacks) {
     jogLastX = e.clientX;
     jogEl.setPointerCapture(e.pointerId);
     adapter?.pause();
+    adapter?.setScrubbing?.(true);
   });
   jogEl.addEventListener('pointermove', (e) => {
     if (!jogDragging || !adapter) return;
@@ -425,9 +451,11 @@ export function mountAnalyzeView(container, callbacks) {
   });
   jogEl.addEventListener('pointerup', () => {
     jogDragging = false;
+    adapter?.setScrubbing?.(false);
   });
   jogEl.addEventListener('pointercancel', () => {
     jogDragging = false;
+    adapter?.setScrubbing?.(false);
   });
 
   container.querySelector('#btn-analyze-start').addEventListener('click', () => {

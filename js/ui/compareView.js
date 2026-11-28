@@ -20,6 +20,9 @@ export function mountCompareView(container, callbacks) {
   let activeProRefVideo = null;
   let userTrackGen = 0;
   let proTrackGen = 0;
+  let mainScrubbing = false;
+  let userScrubbing = false;
+  let proScrubbing = false;
   const sync = new SyncController();
 
   container.innerHTML = `
@@ -308,6 +311,11 @@ export function mountCompareView(container, callbacks) {
       proAdapter.setTransparentBg(compareLayout === 'ghost', ghostOpacity);
     }
     proVideo.style.opacity = compareLayout === 'ghost' ? String(ghostOpacity) : '1';
+    if (proAdapter?.type === 'video') {
+      proCanvas.style.opacity = compareLayout === 'ghost' ? String(ghostOpacity) : '1';
+    } else {
+      proCanvas.style.opacity = '1';
+    }
     userOverlay.render();
     proOverlay.render();
   }
@@ -342,10 +350,11 @@ export function mountCompareView(container, callbacks) {
     let userPoseTrack = swing.poseTrack?.frames?.length ? swing.poseTrack : null;
 
     const onTime = (t, dur) => {
-      scrubber.max = String(dur || 2.35);
-      scrubber.value = String(t);
-      userScrubber.max = String(dur || 2.35);
-      userScrubber.value = String(t);
+      const nextMax = String(dur || 2.35);
+      if (scrubber.max !== nextMax) scrubber.max = nextMax;
+      if (!mainScrubbing) scrubber.value = String(t);
+      if (userScrubber.max !== nextMax) userScrubber.max = nextMax;
+      if (!userScrubbing) userScrubber.value = String(t);
       const tc = formatTimecode(t, swing.fps || 60);
       container.querySelector('#cmp-user-time').textContent = tc;
       container.querySelector('#cmp-deck-user-time').textContent = `${t.toFixed(2)}s`;
@@ -358,6 +367,8 @@ export function mountCompareView(container, callbacks) {
       userAdapter = createMediaAdapter({
         type: 'video',
         videoEl: userVideo,
+        scrubCanvasEl: userCanvas,
+        enableScrubCache: true,
         blob: swing.videoBlob,
         fps: swing.fps || 60,
         poseProvider: (t) => (userPoseTrack ? interpolatePoseTrack(userPoseTrack, t) : null),
@@ -431,8 +442,9 @@ export function mountCompareView(container, callbacks) {
     container.querySelector('#cmp-deck-pro-name').textContent = `${proMeta.name} (${clubShort})`;
 
     const onProTime = (t, dur) => {
-      proScrubber.max = String(dur || proDefaultDur);
-      proScrubber.value = String(t);
+      const nextMax = String(dur || proDefaultDur);
+      if (proScrubber.max !== nextMax) proScrubber.max = nextMax;
+      if (!proScrubbing) proScrubber.value = String(t);
       container.querySelector('#cmp-pro-time').textContent = formatTimecode(t, proFps);
       container.querySelector('#cmp-deck-pro-time').textContent = `${t.toFixed(2)}s`;
       syncPlayButtons();
@@ -444,6 +456,8 @@ export function mountCompareView(container, callbacks) {
       proAdapter = createMediaAdapter({
         type: 'video',
         videoEl: proVideo,
+        scrubCanvasEl: proCanvas,
+        enableScrubCache: true,
         blob: custom.blob,
         fps: 60,
         poseProvider: (t) => (customPoseTrack ? interpolatePoseTrack(customPoseTrack, t) : null),
@@ -715,7 +729,23 @@ export function mountCompareView(container, callbacks) {
   });
 
   // Individual User Deck Controls
+  const beginUserScrub = () => {
+    userScrubbing = true;
+    userAdapter?.setScrubbing?.(true);
+  };
+  const endUserScrub = () => {
+    if (!userScrubbing) return;
+    userScrubbing = false;
+    userAdapter?.setScrubbing?.(false);
+  };
+  userScrubber.addEventListener('pointerdown', beginUserScrub);
+  userScrubber.addEventListener('touchstart', beginUserScrub, { passive: true });
+  userScrubber.addEventListener('pointerup', endUserScrub);
+  userScrubber.addEventListener('pointercancel', endUserScrub);
+  userScrubber.addEventListener('touchend', endUserScrub);
+  userScrubber.addEventListener('change', endUserScrub);
   userScrubber.addEventListener('input', () => {
+    if (!userScrubbing) beginUserScrub();
     notifyAutoUnlock(sync.seekUser(Number(userScrubber.value)));
     syncPlayButtons();
   });
@@ -738,7 +768,23 @@ export function mountCompareView(container, callbacks) {
   });
 
   // Individual Pro Deck Controls
+  const beginProScrub = () => {
+    proScrubbing = true;
+    proAdapter?.setScrubbing?.(true);
+  };
+  const endProScrub = () => {
+    if (!proScrubbing) return;
+    proScrubbing = false;
+    proAdapter?.setScrubbing?.(false);
+  };
+  proScrubber.addEventListener('pointerdown', beginProScrub);
+  proScrubber.addEventListener('touchstart', beginProScrub, { passive: true });
+  proScrubber.addEventListener('pointerup', endProScrub);
+  proScrubber.addEventListener('pointercancel', endProScrub);
+  proScrubber.addEventListener('touchend', endProScrub);
+  proScrubber.addEventListener('change', endProScrub);
   proScrubber.addEventListener('input', () => {
+    if (!proScrubbing) beginProScrub();
     notifyAutoUnlock(sync.seekPro(Number(proScrubber.value)));
     syncPlayButtons();
   });
@@ -778,8 +824,26 @@ export function mountCompareView(container, callbacks) {
     }
   });
 
-  scrubber.addEventListener('input', () => {
+  const beginMainScrub = () => {
+    mainScrubbing = true;
     sync.pauseBoth();
+    userAdapter?.setScrubbing?.(true);
+    if (sync.syncLocked) proAdapter?.setScrubbing?.(true);
+  };
+  const endMainScrub = () => {
+    if (!mainScrubbing) return;
+    mainScrubbing = false;
+    userAdapter?.setScrubbing?.(false);
+    proAdapter?.setScrubbing?.(false);
+  };
+  scrubber.addEventListener('pointerdown', beginMainScrub);
+  scrubber.addEventListener('touchstart', beginMainScrub, { passive: true });
+  scrubber.addEventListener('pointerup', endMainScrub);
+  scrubber.addEventListener('pointercancel', endMainScrub);
+  scrubber.addEventListener('touchend', endMainScrub);
+  scrubber.addEventListener('change', endMainScrub);
+  scrubber.addEventListener('input', () => {
+    if (!mainScrubbing) beginMainScrub();
     const val = Number(scrubber.value);
     userAdapter?.seek(val);
     syncPlayButtons();
