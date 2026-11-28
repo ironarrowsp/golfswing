@@ -1,4 +1,4 @@
-const CACHE_NAME = 'golfswing-v17';
+const CACHE_NAME = 'golfswing-v18';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -6,10 +6,6 @@ const APP_SHELL = [
   '/assets/icon.svg',
   '/assets/icon-192.png',
   '/assets/icon-512.png',
-  '/assets/pro/rory_dtl_driver.mp4',
-  '/assets/pro/rory_faceon_driver.mp4',
-  '/assets/pro/rory_dtl_iron.mp4',
-  '/assets/pro/rory_faceon_iron.mp4',
   '/assets/pro/rory_dtl_driver_poses.json',
   '/assets/pro/rory_faceon_driver_poses.json',
   '/assets/pro/rory_dtl_iron_poses.json',
@@ -36,6 +32,13 @@ const APP_SHELL = [
   '/js/ui/libraryView.js',
 ];
 
+const MEDIA_PRECACHE = [
+  '/assets/pro/rory_dtl_driver.mp4',
+  '/assets/pro/rory_faceon_driver.mp4',
+  '/assets/pro/rory_dtl_iron.mp4',
+  '/assets/pro/rory_faceon_iron.mp4',
+];
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
@@ -54,7 +57,17 @@ self.addEventListener('activate', (event) => {
           keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)),
         ),
       )
-      .then(() => self.clients.claim()),
+      .then(() => self.clients.claim())
+      .then(() => {
+        // Warm video cache in background without blocking SW install/PWA installability
+        caches.open(CACHE_NAME).then((cache) => {
+          for (const url of MEDIA_PRECACHE) {
+            cache.match(url).then((hit) => {
+              if (!hit) cache.add(url).catch(() => {});
+            });
+          }
+        });
+      }),
   );
 });
 
