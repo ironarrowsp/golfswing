@@ -2,6 +2,20 @@ import { SWING_PROFILES } from '../data/proSwings.js';
 import { clamp } from '../utils/geometry.js';
 import { KinematicRenderer, getPoseAtTime } from './kinematicRenderer.js';
 
+const videoBlobCache = new Map();
+
+async function fetchVideoBlobCached(url) {
+  if (!url) return null;
+  if (videoBlobCache.has(url)) return videoBlobCache.get(url);
+  const p = fetch(url)
+    .then((r) => (r.ok ? r.blob() : null))
+    .catch(() => null);
+  videoBlobCache.set(url, p);
+  const blob = await p;
+  if (!blob) videoBlobCache.delete(url);
+  return blob;
+}
+
 /**
  * Unified playback adapter for both HTMLVideoElement and KinematicRenderer.
  */
@@ -24,6 +38,8 @@ export function createMediaAdapter(options) {
 
   let destroyed = false;
   let playing = false;
+  let playPending = false;
+  let videoReady = false;
   let rate = 0.5;
   let loopEnabled = true;
   let loopStart = null;
@@ -44,6 +60,56 @@ export function createMediaAdapter(options) {
     }
   };
 
+  function startVideoElementPlayback() {
+    if (destroyed || !videoEl || !playing) return;
+    videoEl.playbackRate = clamp(rate, 0.1, 2.0);
+    const minT = loopStart ?? 0;
+    const maxT = loopEnd ?? duration;
+    if (
+      (loopStart != null && videoEl.currentTime < minT - 0.005) ||
+      (loopEnd != null && maxT > minT + 0.05 && videoEl.currentTime >= maxT - 0.015)
+    ) {
+      videoEl.currentTime = minT;
+      currentTime = minT;
+    }
+    playPending = true;
+    const p = videoEl.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        playPending = false;
+        if (destroyed) return;
+        if (!playing && !videoEl.paused) {
+          videoEl.pause();
+        }
+      }).catch(() => {
+        playPending = false;
+        if (destroyed) return;
+        playing = false;
+        if (rafId != null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (onEnded) onEnded();
+      });
+    } else {
+      playPending = false;
+    }
+    if (rafId == null) {
+      rafId = requestAnimationFrame(tickVideo);
+    }
+  }
+
+  function attachVideoBlob(targetBlob) {
+    if (destroyed || !videoEl || !targetBlob) return;
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
+    objectUrl = URL.createObjectURL(targetBlob);
+    videoEl.src = objectUrl;
+    videoEl.load();
+  }
+
   if (type === 'kinematic') {
     const profile = SWING_PROFILES[profileId] || SWING_PROFILES.rory_dtl;
     duration = profile.duration;
@@ -53,13 +119,7 @@ export function createMediaAdapter(options) {
     videoEl.playsInline = true;
     videoEl.muted = true;
     videoEl.preload = 'auto';
-    if (blob) {
-      objectUrl = URL.createObjectURL(blob);
-      videoEl.src = objectUrl;
-    } else if (src) {
-      videoEl.src = src;
-      videoEl.load();
-    }
+
     videoEl.onseeked = () => {
       if (destroyed) return;
       if (pendingSeekTime != null) {
@@ -71,29 +131,58 @@ export function createMediaAdapter(options) {
       }
     };
     videoEl.onloadedmetadata = () => {
+      if (destroyed) return;
+      videoReady = true;
       if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
         duration = videoEl.duration;
       }
-      const target = clamp(currentTime, 0, duration);
+      const target = clamp(pendingSeekTime ?? currentTime, 0, duration);
+      pendingSeekTime = null;
       if (Math.abs((videoEl.currentTime || 0) - target) > 0.002) {
         videoEl.currentTime = target;
       }
+      currentTime = target;
       emitTime(target);
+      if (playing && videoEl.paused && !playPending) {
+        startVideoElementPlayback();
+      }
     };
     videoEl.onended = () => {
+      if (destroyed) return;
       if (loopEnabled) {
+        const restartAt = loopStart ?? 0;
+        currentTime = restartAt;
+        videoEl.currentTime = restartAt;
+        emitTime(restartAt);
+        if (playing) {
+          startVideoElementPlayback();
+        }
+      } else {
         playing = false;
+        playPending = false;
         if (rafId != null) {
           cancelAnimationFrame(rafId);
           rafId = null;
         }
-        seek(loopStart ?? 0);
-        play();
-      } else {
-        playing = false;
         if (onEnded) onEnded();
       }
     };
+
+    if (blob) {
+      attachVideoBlob(blob);
+    } else if (src) {
+      // Load local/pro video into an in-memory Blob so mobile Chrome plays smoothly
+      // from RAM without per-seek Range HTTP round-trips (and works fully offline via SW cache).
+      fetchVideoBlobCached(src).then((fetchedBlob) => {
+        if (destroyed) return;
+        if (fetchedBlob) {
+          attachVideoBlob(fetchedBlob);
+        } else {
+          videoEl.src = src;
+          videoEl.load();
+        }
+      });
+    }
   }
 
   function tickKinematic(now) {
@@ -123,17 +212,27 @@ export function createMediaAdapter(options) {
   }
 
   function tickVideo() {
+    rafId = null;
     if (destroyed || !playing || !videoEl) return;
-    currentTime = videoEl.currentTime || 0;
-    if (loopEnabled && loopStart != null && loopEnd != null && currentTime >= loopEnd - 0.01) {
-      videoEl.currentTime = loopStart;
-      currentTime = loopStart;
+    if (videoReady) {
+      currentTime = videoEl.currentTime || 0;
+      if (
+        loopEnabled &&
+        loopStart != null &&
+        loopEnd != null &&
+        loopEnd > loopStart + 0.05 &&
+        currentTime >= loopEnd - 0.015
+      ) {
+        videoEl.currentTime = loopStart;
+        currentTime = loopStart;
+      }
+      emitTime(currentTime);
     }
-    emitTime(currentTime);
-    if (!videoEl.paused) {
+    if (!videoEl.paused || playPending || !videoReady) {
       rafId = requestAnimationFrame(tickVideo);
     } else {
       playing = false;
+      if (onEnded) onEnded();
     }
   }
 
@@ -146,24 +245,19 @@ export function createMediaAdapter(options) {
       lastTs = null;
       rafId = requestAnimationFrame(tickKinematic);
     } else if (videoEl) {
-      videoEl.playbackRate = clamp(rate, 0.1, 2.0);
-      const minT = loopStart ?? 0;
-      const maxT = loopEnd ?? duration;
-      if (
-        (loopStart != null && videoEl.currentTime < minT - 0.005) ||
-        (loopEnd != null && videoEl.currentTime >= maxT - 0.015)
-      ) {
-        videoEl.currentTime = minT;
-        currentTime = minT;
+      if (videoReady || videoEl.readyState >= 1) {
+        videoReady = true;
+        startVideoElementPlayback();
+      } else if (rafId == null) {
+        // Wait for Blob load / loadedmetadata, which will call startVideoElementPlayback()
+        rafId = requestAnimationFrame(tickVideo);
       }
-      const p = videoEl.play();
-      if (p && p.catch) p.catch(() => {});
-      rafId = requestAnimationFrame(tickVideo);
     }
   }
 
   function pause() {
     playing = false;
+    playPending = false;
     if (rafId != null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -186,7 +280,9 @@ export function createMediaAdapter(options) {
       renderer.render(next);
       emitTime(next);
     } else if (type === 'video' && videoEl) {
-      if (Math.abs((videoEl.currentTime || 0) - next) > 0.002) {
+      if (!videoReady && videoEl.readyState < 1) {
+        pendingSeekTime = next;
+      } else if (Math.abs((videoEl.currentTime || 0) - next) > 0.002) {
         if (videoEl.seeking) {
           pendingSeekTime = next;
         } else {
