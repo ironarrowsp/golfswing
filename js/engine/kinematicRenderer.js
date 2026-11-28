@@ -33,6 +33,73 @@ export function getPoseAtTime(profileId, t) {
   };
 }
 
+function mapVideoTimeToModelTime(videoTime, refVideo, profile) {
+  const phaseOrder = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9'];
+  const vPts = [];
+  const mPts = [];
+  for (const key of phaseOrder) {
+    if (refVideo.phases?.[key] != null && profile.phases?.[key] != null) {
+      vPts.push(refVideo.phases[key]);
+      mPts.push(profile.phases[key]);
+    }
+  }
+  const vDur = refVideo.duration || 1.5;
+  const mDur = profile.duration || 2.3;
+  if (vPts.length === 0) {
+    return clamp((videoTime / Math.max(0.1, vDur)) * mDur, 0, mDur);
+  }
+  if (vPts[vPts.length - 1] < vDur) {
+    vPts.push(vDur);
+    mPts.push(mDur);
+  }
+  const t = clamp(videoTime, 0, vDur);
+  for (let i = 0; i < vPts.length - 1; i += 1) {
+    const v0 = vPts[i];
+    const v1 = Math.max(v0 + 0.001, vPts[i + 1]);
+    if (t <= v1 || i === vPts.length - 2) {
+      const ratio = clamp((t - v0) / (v1 - v0), 0, 1);
+      return clamp(mPts[i] + ratio * (mPts[i + 1] - mPts[i]), 0, mDur);
+    }
+  }
+  return clamp(t, 0, mDur);
+}
+
+function transformJoints(joints, tf) {
+  if (!tf || !joints) return joints;
+  const { flipX = false, anchorSrc = { x: 0.5, y: 0.85 }, anchorDst = { x: 0.5, y: 0.85 }, scaleX = 1, scaleY = 1 } = tf;
+  const out = {};
+  for (const [key, pt] of Object.entries(joints)) {
+    if (!pt || typeof pt.x !== 'number') {
+      out[key] = pt;
+      continue;
+    }
+    const sx = flipX ? 1 - pt.x : pt.x;
+    out[key] = {
+      x: anchorDst.x + (sx - anchorSrc.x) * scaleX,
+      y: anchorDst.y + (pt.y - anchorSrc.y) * scaleY,
+    };
+  }
+  return out;
+}
+
+/**
+ * Compute phase-synchronized, spatially aligned pose for a real pro reference video at timestamp `t`.
+ */
+export function getReferenceVideoPoseAtTime(profileId, t) {
+  const profile = SWING_PROFILES[profileId];
+  const refVideo = profile?.referenceVideo;
+  if (!profile || !refVideo) return null;
+  const modelTime = mapVideoTimeToModelTime(t, refVideo, profile);
+  const rawPose = getPoseAtTime(profileId, modelTime);
+  const tf = refVideo.poseTransform;
+  return {
+    ...rawPose,
+    t,
+    joints: transformJoints(rawPose.joints, tf),
+    addressJoints: transformJoints(rawPose.addressJoints, tf),
+  };
+}
+
 /**
  * High-DPI 2D Studio Golfer Renderer for Pro models and Demo swings.
  */

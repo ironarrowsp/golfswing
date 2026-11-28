@@ -1,5 +1,6 @@
 import { PRO_CATALOG, SWING_PROFILES, getProProfile, normalizeClubCategory } from '../data/proSwings.js';
 import { deleteCustomProVideo, getCustomProVideo, saveCustomProVideo, updateSwing } from '../db.js';
+import { getReferenceVideoPoseAtTime } from '../engine/kinematicRenderer.js';
 import { OverlayCanvas } from '../engine/overlayCanvas.js';
 import { createMediaAdapter } from '../engine/playbackController.js';
 import { SyncController } from '../engine/syncController.js';
@@ -173,6 +174,8 @@ export function mountCompareView(container, callbacks) {
           <button type="button" id="btn-cmp-toggle-lines" class="chip is-active">基準線・軸ライン表示</button>
           <button type="button" id="btn-cmp-toggle-labels" class="chip is-active">🏷 数値</button>
           <button type="button" id="btn-cmp-part-head" class="chip is-active"><span class="part-dot" style="background:var(--part-head)"></span>頭</button>
+          <button type="button" id="btn-cmp-part-upper" class="chip is-active"><span class="part-dot" style="background:var(--part-upper)"></span>腕</button>
+          <button type="button" id="btn-cmp-part-lower" class="chip is-active"><span class="part-dot" style="background:var(--part-lower)"></span>膝</button>
           <button type="button" id="btn-cmp-part-axis" class="chip is-active"><span class="part-dot" style="background:var(--part-axis)"></span>軸</button>
         </div>
       </div>
@@ -423,11 +426,20 @@ export function mountCompareView(container, callbacks) {
         videoEl: proVideo,
         src: refVideo.url,
         duration: refVideo.duration,
+        poseProvider: (t) => getReferenceVideoPoseAtTime(proProf.id, t),
         fps: proFps,
         onTimeUpdate: onProTime,
         onEnded: syncPlayButtons,
       });
-      proVideo.addEventListener('loadedmetadata', () => proOverlay.render(), { once: true });
+      proVideo.addEventListener(
+        'loadedmetadata',
+        () => {
+          const p = proAdapter?.getPose();
+          if (p) proOverlay.setPose(p);
+          proOverlay.render();
+        },
+        { once: true },
+      );
     } else {
       proAdapter = createMediaAdapter({
         type: 'kinematic',
@@ -442,7 +454,9 @@ export function mountCompareView(container, callbacks) {
     }
 
     proAdapter.setRate(getState().playbackRate);
-    proOverlay.setAngle(compareAngle, refVideo?.addressJoints || proAdapter.getPose()?.addressJoints);
+    const initialPose = proAdapter.getPose();
+    proOverlay.setAngle(compareAngle, refVideo?.addressJoints || initialPose?.addressJoints);
+    proOverlay.setPose(initialPose);
     renderProNotesCard();
   }
 
@@ -767,6 +781,20 @@ export function mountCompareView(container, callbacks) {
     const bp = getState().overlayConfig.bodyParts;
     bp.head = !bp.head;
     e.currentTarget.classList.toggle('is-active', bp.head);
+    applyOverlayState();
+  });
+
+  container.querySelector('#btn-cmp-part-upper').addEventListener('click', (e) => {
+    const bp = getState().overlayConfig.bodyParts;
+    bp.upper = !bp.upper;
+    e.currentTarget.classList.toggle('is-active', bp.upper);
+    applyOverlayState();
+  });
+
+  container.querySelector('#btn-cmp-part-lower').addEventListener('click', (e) => {
+    const bp = getState().overlayConfig.bodyParts;
+    bp.lower = !bp.lower;
+    e.currentTarget.classList.toggle('is-active', bp.lower);
     applyOverlayState();
   });
 

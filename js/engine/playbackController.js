@@ -14,6 +14,7 @@ export function createMediaAdapter(options) {
     blob = null,
     src = null,
     duration: initialDuration = null,
+    poseProvider = null,
     fps = 60,
     transparentBg = false,
     opacity = 1,
@@ -221,6 +222,9 @@ export function createMediaAdapter(options) {
   }
 
   function getPose() {
+    if (poseProvider) {
+      return poseProvider(currentTime);
+    }
     if (type === 'kinematic' && renderer) {
       return getPoseAtTime(renderer.profileId, currentTime);
     }

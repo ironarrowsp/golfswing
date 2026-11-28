@@ -563,6 +563,13 @@ export const SWING_PROFILES = {
         clubGrip: { x: 0.49, y: 0.61 },
         ball: { x: 0.79, y: 0.86 },
       },
+      poseTransform: {
+        flipX: false,
+        anchorSrc: { x: 0.34, y: 0.85 },
+        anchorDst: { x: 0.34, y: 0.89 },
+        scaleX: 1.22,
+        scaleY: 0.96,
+      },
     },
     benchmarks: {
       spineAddressDeg: 33,
@@ -615,6 +622,13 @@ export const SWING_PROFILES = {
         lHip: { x: 0.40, y: 0.59 },
         rHip: { x: 0.56, y: 0.59 },
         ball: { x: 0.505, y: 0.96 },
+      },
+      poseTransform: {
+        flipX: true,
+        anchorSrc: { x: 0.505, y: 0.85 },
+        anchorDst: { x: 0.48, y: 0.95 },
+        scaleX: 1.15,
+        scaleY: 1.05,
       },
     },
     benchmarks: {
