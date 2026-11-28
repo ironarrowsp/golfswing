@@ -119,8 +119,9 @@ export function mountCompareView(container, callbacks) {
         <div class="transport-buttons">
           <button type="button" id="btn-cmp-rewind" class="btn btn-sm" title="両方0.4秒戻す">⏪</button>
           <button type="button" id="btn-cmp-prevf" class="btn btn-sm">-1f</button>
-          <button type="button" id="btn-cmp-play" class="btn btn-primary btn-sm">▶ 同時再生</button>
           <button type="button" id="btn-cmp-nextf" class="btn btn-sm">+1f</button>
+          <button type="button" id="btn-cmp-play" class="btn btn-primary btn-sm">▶ 同時再生</button>
+          <button type="button" id="btn-sync-lock" class="chip is-active" title="同期ロック / 個別再生モード切替" style="min-height:26px; padding:3px 7px; font-size:11px;">🔗 同期ロック</button>
         </div>
         <div class="speed-pills" id="compare-speed-pills"></div>
       </div>
@@ -136,12 +137,12 @@ export function mountCompareView(container, callbacks) {
 
       <div class="dock-body sync-panel" data-dock-panel="sync" style="border:0;">
         <div class="panel-row">
-          <button type="button" id="btn-sync-lock" class="chip is-active">🔗 同期ロック中</button>
           <div class="segmented" id="compare-sync-mode">
             <button type="button" data-mode="offset" class="is-active">オフセット</button>
             <button type="button" data-mode="warp">3点同期</button>
           </div>
-          <button type="button" id="btn-align-now" class="btn btn-primary btn-sm">一致</button>
+          <span id="cmp-loop-readout" class="helper-text" style="font-size:10px; color:var(--info);" hidden></span>
+          <button type="button" id="btn-align-now" class="btn btn-primary btn-sm">この位置で一致</button>
         </div>
 
         <div id="compare-unlock-target-row" class="panel-row" hidden>
@@ -191,6 +192,7 @@ export function mountCompareView(container, callbacks) {
   const scrubber = container.querySelector('#compare-scrubber');
   const playBtn = container.querySelector('#btn-cmp-play');
   const offsetReadout = container.querySelector('#cmp-offset-readout');
+  const loopReadout = container.querySelector('#cmp-loop-readout');
   const lockBtn = container.querySelector('#btn-sync-lock');
   const unlockRow = container.querySelector('#compare-unlock-target-row');
   const resetProBtn = container.querySelector('#btn-reset-pro-model');
@@ -241,9 +243,18 @@ export function mountCompareView(container, callbacks) {
     const frames = Math.round(delta * 60);
     const sign = delta >= 0 ? '+' : '';
     offsetReadout.textContent = `起点ズレ補正: ${sign}${delta.toFixed(2)}s (${sign}${frames}f)`;
-    lockBtn.textContent = sync.syncLocked ? '🔗 同期ロック中' : '🔓 個別再生モード';
+    lockBtn.textContent = sync.syncLocked ? '🔗 同期ロック' : '🔓 個別再生';
     lockBtn.classList.toggle('is-active', sync.syncLocked);
     unlockRow.hidden = sync.syncLocked;
+
+    if (loopReadout) {
+      if (sync.lockedLoop && sync.isAnyPlaying()) {
+        loopReadout.hidden = false;
+        loopReadout.textContent = `🔁 ${sync.lockedLoop.userStart.toFixed(2)}s〜${sync.lockedLoop.userEnd.toFixed(2)}s`;
+      } else {
+        loopReadout.hidden = true;
+      }
+    }
 
     container.querySelectorAll('#compare-sync-mode button').forEach((b) => {
       b.classList.toggle('is-active', b.dataset.mode === sync.syncMode);

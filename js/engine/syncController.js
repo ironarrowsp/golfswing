@@ -18,6 +18,14 @@ export class SyncController {
     this.isSyncing = false;
     this.unsubUser = null;
     this.onChange = null;
+    this.lockedLoop = null; // { userStart, userEnd, proStart, proEnd }
+    this.lastLockedLoopStart = null;
+  }
+
+  clearLockedLoop() {
+    this.lockedLoop = null;
+    this.userAdapter?.setLoop(true, null, null);
+    this.proAdapter?.setLoop(true, null, null);
   }
 
   attach(userAdapter, proAdapter, config = {}) {
@@ -27,6 +35,8 @@ export class SyncController {
     }
     this.userAdapter = userAdapter;
     this.proAdapter = proAdapter;
+    this.lastLockedLoopStart = null;
+    this.clearLockedLoop();
 
     if (config.userAnchor != null) this.userAnchor = config.userAnchor;
     if (config.proAnchor != null) this.proAnchor = config.proAnchor;
@@ -44,6 +54,7 @@ export class SyncController {
 
   setSyncMode(mode) {
     this.syncMode = mode === 'warp' ? 'warp' : 'offset';
+    this.clearLockedLoop();
     if (this.syncLocked) {
       this.syncProToUserTime(this.userAdapter?.getTime() || 0);
     }
@@ -51,8 +62,15 @@ export class SyncController {
   }
 
   setLocked(locked) {
+    const wasLocked = this.syncLocked;
     this.syncLocked = Boolean(locked);
+    this.clearLockedLoop();
     if (this.syncLocked) {
+      if (!wasLocked && this.userAdapter && this.proAdapter) {
+        this.userAnchor = this.userAdapter.getTime();
+        this.proAnchor = this.proAdapter.getTime();
+        this.lastLockedLoopStart = this.userAnchor;
+      }
       this.proAdapter?.pause();
       if (this.userAdapter && this.proAdapter) {
         this.syncProToUserTime(this.userAdapter.getTime());
@@ -68,6 +86,7 @@ export class SyncController {
   ensureUnlockedForSolo(activeSide) {
     if (!this.syncLocked) return false;
     this.syncLocked = false;
+    this.clearLockedLoop();
     if (activeSide === 'pro') {
       this.userAdapter?.pause();
     } else {
@@ -126,6 +145,7 @@ export class SyncController {
   nudgeProOffset(deltaSeconds) {
     const proDur = this.proAdapter?.getDuration() || 2.3;
     this.proAnchor = clamp(this.proAnchor + deltaSeconds, 0, proDur);
+    this.clearLockedLoop();
     if (this.userAdapter && this.proAdapter) {
       this.syncProToUserTime(this.userAdapter.getTime());
     }
@@ -143,12 +163,15 @@ export class SyncController {
     this.proAnchor = this.proAdapter.getTime();
     this.syncLocked = true;
     this.syncMode = 'offset';
+    this.lastLockedLoopStart = this.userAnchor;
+    this.clearLockedLoop();
     this._emit();
   }
 
   snapProAnchorToTime(proTime) {
     const proDur = this.proAdapter?.getDuration() || 2.3;
     this.proAnchor = clamp(proTime, 0, proDur);
+    this.clearLockedLoop();
     if (this.userAdapter && this.proAdapter) {
       this.syncProToUserTime(this.userAdapter.getTime());
     }
@@ -226,10 +249,45 @@ export class SyncController {
     this.userAdapter.setRate(this.playbackRate);
     this.proAdapter?.setRate(this.playbackRate);
     if (this.syncLocked) {
+      const uDur = Math.max(0.1, this.userAdapter.getDuration() || 2.35);
+      const pDur = Math.max(0.1, this.proAdapter?.getDuration() || 2.3);
+      let uStart = clamp(this.userAdapter.getTime(), 0, uDur);
+      let pStart = this.mapUserToProTime(uStart);
+
+      const nearEnd =
+        uStart >= uDur - 0.06 || (this.syncMode === 'offset' && this.proAdapter && pStart >= pDur - 0.06);
+      if (nearEnd) {
+        const fallback = this.lastLockedLoopStart ?? clamp(this.userAnchor, 0, Math.max(0, uDur - 0.15));
+        uStart = clamp(fallback, 0, Math.max(0, uDur - 0.08));
+        this.userAdapter.seek(uStart);
+        pStart = this.mapUserToProTime(uStart);
+      }
+
+      let uEnd = uDur;
+      if (this.syncMode === 'offset' && this.proAdapter) {
+        const uRemain = Math.max(0, uDur - uStart);
+        const pRemain = Math.max(0, pDur - pStart);
+        const sharedDur = Math.min(uRemain, pRemain);
+        if (sharedDur > 0.08) {
+          uEnd = clamp(uStart + sharedDur, uStart + 0.08, uDur);
+        }
+      }
+
+      this.lastLockedLoopStart = uStart;
+      this.lockedLoop = {
+        userStart: uStart,
+        userEnd: uEnd,
+        proStart: pStart,
+        proEnd: this.mapUserToProTime(uEnd),
+      };
+      this.userAdapter.setLoop(true, uStart, uEnd);
+      this.proAdapter?.setLoop(true, null, null);
+      this.syncProToUserTime(uStart);
       this.userAdapter.play();
       // Pro follows userAdapter via subscribeTime for exact lock without drift
       this.proAdapter?.pause();
     } else {
+      this.clearLockedLoop();
       this.userAdapter.play();
       this.proAdapter?.play();
     }
@@ -239,6 +297,7 @@ export class SyncController {
   pauseBoth() {
     this.userAdapter?.pause();
     this.proAdapter?.pause();
+    this.clearLockedLoop();
     this._emit();
   }
 

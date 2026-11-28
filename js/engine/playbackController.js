@@ -69,6 +69,11 @@ export function createMediaAdapter(options) {
     };
     videoEl.onended = () => {
       if (loopEnabled) {
+        playing = false;
+        if (rafId != null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
         seek(loopStart ?? 0);
         play();
       } else {
@@ -107,7 +112,7 @@ export function createMediaAdapter(options) {
   function tickVideo() {
     if (destroyed || !playing || !videoEl) return;
     currentTime = videoEl.currentTime || 0;
-    if (loopStart != null && loopEnd != null && currentTime >= loopEnd) {
+    if (loopEnabled && loopStart != null && loopEnd != null && currentTime >= loopEnd - 0.01) {
       videoEl.currentTime = loopStart;
       currentTime = loopStart;
     }
@@ -129,8 +134,14 @@ export function createMediaAdapter(options) {
       rafId = requestAnimationFrame(tickKinematic);
     } else if (videoEl) {
       videoEl.playbackRate = clamp(rate, 0.1, 2.0);
-      if (loopStart != null && videoEl.currentTime < loopStart) {
-        videoEl.currentTime = loopStart;
+      const minT = loopStart ?? 0;
+      const maxT = loopEnd ?? duration;
+      if (
+        (loopStart != null && videoEl.currentTime < minT - 0.005) ||
+        (loopEnd != null && videoEl.currentTime >= maxT - 0.015)
+      ) {
+        videoEl.currentTime = minT;
+        currentTime = minT;
       }
       const p = videoEl.play();
       if (p && p.catch) p.catch(() => {});
